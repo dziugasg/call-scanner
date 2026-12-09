@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Sources{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Funding sources</h1>
+  <div class="head-meta">
+    {% if credits %}Firecrawl credits left: <strong>{{ credits.remainingCredits }}</strong> / {{ credits.planCredits }}
+      (resets {{ credits.billingPeriodEnd|d }}) · {% endif %}
+    used by scans in last 30 days: <strong>{{ month_credits }}</strong>
+    <form method="post" action="/sources/scan-all" class="inline"><button class="btn btn-sm">Scan all now</button></form>
+  </div>
+</div>
+
+<table class="sources">
+  <thead><tr><th>Source</th><th>Monitoring</th><th>Last scan</th><th>Last success</th><th class="c-num">Calls</th><th class="c-num">Relevant</th><th></th></tr></thead>
+  <tbody>
+  {% for s in sources %}
+    <tr class="{{ 'disabled' if not s.enabled }}">
+      <td>
+        <div class="title">{{ s.name }}</div>
+        <a class="sub url" href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url|truncate(80) }}</a>
+        <div class="sub">{{ 'EU portal API (no credits)' if s.kind == 'eu_portal' else 'Website · Firecrawl + Gemini' }}
+          · every {{ s.scan_interval_hours }} h{% if s.kind != 'eu_portal' %} · up to {{ s.max_pages }} page{{ 's' if s.max_pages > 1 }}{% endif %}</div>
+      </td>
+      <td>
+        {% if not s.enabled %}<span class="st st-closed">disabled</span>
+        {% else %}<span class="st st-{{ {'ok':'open','error':'error','running':'running','queued':'running','never':'unknown'}[s.status] }}">{{ s.status }}</span>{% endif %}
+        {% if s.status == 'error' and s.last_error %}<div class="err sub">{{ s.last_error|truncate(180) }}</div>{% endif %}
+      </td>
+      <td class="nowrap">{{ s.last_scan_at|ago }}</td>
+      <td class="nowrap">{{ s.last_success_at|ago }}</td>
+      <td class="c-num"><a href="/?view=all&source={{ s.id }}">{{ s.n_calls }}</a></td>
+      <td class="c-num"><a href="/?view=relevant&source={{ s.id }}">{{ s.n_relevant }}</a></td>
+      <td class="actions nowrap">
+        <form method="post" action="/sources/{{ s.id }}/scan" class="inline"><button class="btn btn-sm" {{ 'disabled' if s.status in ('running','queued') }}>Scan now</button></form>
+        <form method="post" action="/sources/{{ s.id }}/toggle" class="inline"><button class="btn btn-sm btn-ghost">{{ 'Disable' if s.enabled else 'Enable' }}</button></form>
+        <details class="edit">
+          <summary class="btn btn-sm btn-ghost">Edit</summary>
+          <form method="post" action="/sources/{{ s.id }}/edit" class="edit-form">
+            <label>Name <input name="name" value="{{ s.name }}" required></label>
+            <label>URL <input name="url" value="{{ s.url }}" required></label>
+            <label>Scan every (hours) <input name="interval" type="number" min="1" value="{{ s.scan_interval_hours }}"></label>
+            <label>Max listing pages <input name="max_pages" type="number" min="1" max="10" value="{{ s.max_pages }}"></label>
+            <div class="row"><button class="btn btn-primary btn-sm">Save</button>
+              <button class="btn btn-sm btn-danger" formaction="/sources/{{ s.id }}/delete" onclick="return confirm('Delete this source and all calls found only on it?')">Delete</button></div>
+          </form>
+        </details>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<section class="card add-source">
+  <h2>Add a website</h2>
+  <form method="post" action="/sources" class="add-form">
+    <input name="url" type="url" placeholder="https://… page that lists funding calls" required class="grow">
+    <input name="name" placeholder="Name (optional)">
+    <label class="small">every <input name="interval" type="number" min="1" value="{{ default_interval }}" class="num"> h</label>
+    <label class="small">pages <input name="max_pages" type="number" min="1" max="10" value="1" class="num"></label>
+    <button class="btn btn-primary">Add &amp; scan</button>
+  </form>
+  <p class="muted small">Any page that lists funding calls works: the AI reads the page, extracts each call and follows it to its own page for details. Each listing page costs 1 Firecrawl credit per scan.</p>
+</section>
+
+<section class="card">
+  <h2>Recent scans</h2>
+  <table class="runs">
+    <thead><tr><th>Started</th><th>Source</th><th>Trigger</th><th>Result</th><th class="c-num">Found</th><th class="c-num">New</th><th class="c-num">Changes</th><th class="c-num">Credits</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr><td class="nowrap">{{ r.started_at|dt }}</td><td>{{ r.name }}</td><td class="muted">{{ r.trigger }}</td>
+        <td>{% if r.status == 'error' %}<span class="err" title="{{ r.error }}">error</span>{% else %}{{ r.status }}{% endif %}</td>
+        <td class="c-num">{{ r.found if r.found is not none else '' }}</td><td class="c-num">{{ r.new_count if r.new_count is not none else '' }}</td>
+        <td class="c-num">{{ r.changed_count if r.changed_count is not none else '' }}</td><td class="c-num">{{ r.credits if r.credits is not none else '' }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">No scans yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

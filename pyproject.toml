@@ -1,0 +1,24 @@
+[project]
+name = "calls-scanner"
+version = "0.1.0"
+description = "Monitors funding websites, extracts calls with AI and ranks them by relevance"
+readme = "README.md"
+authors = [
+    { name = "Dziugas Gudiskis", email = "dziugasg@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.166.0",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+    "python-dotenv>=1.2.4",
+    "python-multipart>=0.0.34",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[project.scripts]
+calls-scanner = "calls_scanner.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.12.23,<0.13.0"]
+build-backend = "uv_build"

@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}Calls{% endblock %}
+{% block content %}
+{% if not has_profile %}
+<div class="banner">
+  <strong>Set your research interests</strong> so calls can be ranked by relevance.
+  <a href="/settings" class="btn btn-primary btn-sm">Add interests</a>
+</div>
+{% endif %}
+
+<form class="filters" method="get" action="/" id="filters">
+  <input type="hidden" name="view" value="{{ f.view }}">
+  <div class="tabs">
+    {% for key, label in views %}
+      <a href="{{ link(view=key, page=None) }}" class="tab {{ 'active' if f.view == key }}">{{ label }}<span class="n">{{ counts[key] }}</span></a>
+    {% endfor %}
+  </div>
+  <div class="filter-row">
+    <input type="search" name="q" value="{{ f.q }}" placeholder="Search title, programme, description, code…" class="search" autocomplete="off">
+    <select name="source" onchange="this.form.submit()">
+      <option value="">All websites</option>
+      {% for s in sources %}<option value="{{ s.id }}" {{ 'selected' if f.source == s.id|string }}>{{ s.name }}</option>{% endfor %}
+    </select>
+    <select name="status" onchange="this.form.submit()">
+      {% for key, label in [('active','Open + forthcoming'),('open','Open'),('forthcoming','Forthcoming'),('closed','Closed'),('any','Any status')] %}
+        <option value="{{ key }}" {{ 'selected' if f.status == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="min_budget" onchange="this.form.submit()">
+      {% for key, label in [('','Any budget'),('100000','≥ €100k'),('500000','≥ €500k'),('1000000','≥ €1M'),('5000000','≥ €5M'),('20000000','≥ €20M')] %}
+        <option value="{{ key }}" {{ 'selected' if f.min_budget == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="sort" onchange="this.form.submit()">
+      {% for key, label in [('relevance','Sort: relevance'),('deadline','Sort: deadline'),('budget','Sort: budget'),('updated','Sort: recently changed'),('newest','Sort: newest'),('source','Sort: website')] %}
+        <option value="{{ key }}" {{ 'selected' if f.sort == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn" type="submit">Search</button>
+    {% if f.view == 'new' and total %}
+      <button class="btn btn-ghost" formaction="/calls/mark-seen" formmethod="post" title="Clear the NEW badge on all calls">Mark all seen</button>
+    {% endif %}
+  </div>
+</form>
+
+<div class="meta-line">
+  {{ total }} call{{ '' if total == 1 else 's' }}{% if total > rows|length %} · showing {{ offset + 1 }}–{{ offset + rows|length }}{% endif %}
+  {% if f.view == 'relevant' %} · relevance ≥ {{ threshold }}{% endif %}
+  {% if last_scan %} · last scan {{ last_scan|ago }}{% endif %}
+</div>
+
+{% if rows %}
+<table class="calls">
+  <thead>
+    <tr>
+      <th class="c-star"></th>
+      <th class="c-score" title="AI relevance 0–100">Fit</th>
+      <th>Call</th>
+      <th class="c-source">Website</th>
+      <th class="c-num">Budget</th>
+      <th class="c-date">Opens</th>
+      <th class="c-date">Deadline</th>
+      <th class="c-status">Status</th>
+      <th class="c-act"></th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for c in rows %}
+    {% set st = c|status %}
+    <tr data-id="{{ c.id }}" class="{{ 'dismissed' if c.dismissed }}">
+      <td class="c-star"><button class="star {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}" title="Save">★</button></td>
+      <td class="c-score">{{ c.relevance_score|score_pill(c.relevance_reason) }}</td>
+      <td class="c-title">
+        <a href="/calls/{{ c.id }}" class="title">{{ c.title }}</a>
+        {% if not c.seen and c.first_seen_at >= new_since %}<span class="badge badge-new">NEW</span>{% endif %}
+        {% if c.updated_at and c.updated_at >= new_since %}<span class="badge badge-upd" title="Changed {{ c.updated_at|ago }}">UPDATED</span>{% endif %}
+        <div class="sub">
+          {% if c.programme %}{{ c.programme }}{% endif %}{% if c.programme and c.summary %} · {% endif %}{% if c.summary %}{{ c.summary|truncate(140) }}{% endif %}
+        </div>
+      </td>
+      <td class="c-source">
+        {% for s in call_sources.get(c.id, []) %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src" title="Open on {{ s.name }}">{{ s.short }} ↗</a>{% endfor %}
+      </td>
+      <td class="c-num">{{ c.budget_eur|money or '' }}</td>
+      <td class="c-date">{{ c.opening_date|d }}</td>
+      <td class="c-date">{{ c.deadline|d }}{% if c.deadline_is_estimate %}<span class="muted" title="Estimated from a countdown"> ~</span>{% endif %}
+        {% if c.deadline and st != 'closed' %}<div class="sub {{ c.deadline|urgency }}">{{ c.deadline|days_left }}</div>{% elif not c.deadline and c.deadline_note %}<div class="sub">{{ c.deadline_note|truncate(30) }}</div>{% endif %}
+      </td>
+      <td class="c-status"><span class="st st-{{ st }}">{{ st }}</span></td>
+      <td class="c-act">
+        {% if c.dismissed %}<button class="icon" data-action="restore" title="Restore">↺</button>
+        {% else %}<button class="icon" data-action="dismiss" title="Dismiss (not relevant)">✕</button>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<div class="pager">
+  {% if offset > 0 %}<a class="btn btn-sm" href="{{ link(page=page - 1) }}">← Previous</a>{% endif %}
+  {% if offset + rows|length < total %}<a class="btn btn-sm" href="{{ link(page=page + 1) }}">Next →</a>{% endif %}
+</div>
+{% else %}
+<div class="empty">
+  {% if f.view == 'relevant' and not has_profile %}No relevance scores yet. <a href="/settings">Add your interests</a> or browse <a href="{{ link(view='all') }}">all calls</a>.
+  {% elif f.view == 'saved' %}No saved calls yet. Use ★ to save interesting opportunities.
+  {% else %}No calls match these filters.{% endif %}
+</div>
+{% endif %}
+{% endblock %}

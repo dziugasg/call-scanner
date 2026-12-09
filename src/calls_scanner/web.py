@@ -1,0 +1,506 @@
+"""Dashboard web app (FastAPI + server-rendered Jinja templates)."""
+
+import base64
+import logging
+import re
+import secrets
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+from fastapi import FastAPI, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
+
+from . import config, db, relevance, scanner, store
+from .clients import firecrawl_credits
+
+log = logging.getLogger(__name__)
+HERE = Path(__file__).parent
+NEW_DAYS = 14
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    db.init_db()
+    scanner.start_background(scheduler=config.SCHEDULER_ENABLED)
+    yield
+
+
+app = FastAPI(title="Calls Scanner", docs_url=None, redoc_url=None, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+templates = Jinja2Templates(directory=HERE / "templates")
+
+
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if config.DASHBOARD_PASSWORD and request.url.path != "/healthz":
+        header = request.headers.get("authorization", "")
+        ok = False
+        if header.lower().startswith("basic "):
+            try:
+                user, _, pwd = base64.b64decode(header[6:]).decode().partition(":")
+                ok = secrets.compare_digest(user, config.DASHBOARD_USER) and secrets.compare_digest(pwd, config.DASHBOARD_PASSWORD)
+            except ValueError:
+                ok = False
+        if not ok:
+            return Response("Authentication required", 401, {"WWW-Authenticate": 'Basic realm="Calls Scanner"'})
+    return await call_next(request)
+
+
+# ------------------------------------------------------------ template filters
+
+def _d(value) -> str:
+    if not value:
+        return ""
+    try:
+        return date.fromisoformat(str(value)[:10]).strftime("%d %b %Y")
+    except ValueError:
+        return str(value)
+
+
+def _dt(value) -> str:
+    if not value:
+        return ""
+    try:
+        return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y %H:%M")
+    except ValueError:
+        return str(value)
+
+
+def _ago(value) -> str:
+    if not value:
+        return "never"
+    try:
+        delta = datetime.now(timezone.utc) - datetime.fromisoformat(value)
+    except ValueError:
+        return str(value)
+    s = int(delta.total_seconds())
+    if s < 0:
+        return "just now"
+    if s < 90:
+        return "just now"
+    if s < 3600:
+        return f"{s // 60} min ago"
+    if s < 86400 * 2:
+        return f"{s // 3600} h ago"
+    return f"{s // 86400} days ago"
+
+
+def _days(deadline) -> int | None:
+    try:
+        return (date.fromisoformat(str(deadline)[:10]) - date.today()).days
+    except (TypeError, ValueError):
+        return None
+
+
+def _days_left(deadline) -> str:
+    n = _days(deadline)
+    if n is None:
+        return ""
+    if n < 0:
+        return f"{-n} d ago"
+    if n == 0:
+        return "today"
+    if n == 1:
+        return "tomorrow"
+    return f"in {n} d"
+
+
+def _urgency(deadline) -> str:
+    n = _days(deadline)
+    if n is None or n < 0:
+        return ""
+    return "urgent" if n <= 7 else ("soon" if n <= 30 else "")
+
+
+def _money(value) -> str:
+    if value is None:
+        return ""
+    v = float(value)
+    if v >= 1e9:
+        return f"€{v / 1e9:.1f}B"
+    if v >= 1e6:
+        return f"€{v / 1e6:.1f}M".replace(".0M", "M")
+    if v >= 1e3:
+        return f"€{v / 1e3:.0f}k"
+    return f"€{v:.0f}"
+
+
+def _score_pill(score, reason=None, large=False) -> Markup:
+    if score is None:
+        return Markup('<span class="score score-none" title="Not scored">–</span>')
+    cls = "hi" if score >= 75 else ("mid" if score >= 50 else "lo")
+    title = f' title="{escape(reason)}"' if reason else ""
+    return Markup(f'<span class="score score-{cls}{" score-lg" if large else ""}"{title}>{int(score)}</span>')
+
+
+def _status(call) -> str:
+    return store.effective_status(call["status"], call["deadline"], call["opening_date"])
+
+
+def _nl(text) -> Markup:
+    if not text:
+        return Markup("")
+    paras = [escape(p.strip()) for p in re.split(r"\n+", str(text)) if p.strip()]
+    return Markup("".join(f"<p>{p}</p>" for p in paras))
+
+
+templates.env.filters.update(
+    d=_d, dt=_dt, ago=_ago, days_left=_days_left, urgency=_urgency, money=_money,
+    score_pill=_score_pill, status=_status, nl=_nl,
+)
+
+
+def render(request: Request, name: str, nav: str, **ctx) -> HTMLResponse:
+    with db.session() as conn:
+        unread = conn.execute("SELECT COUNT(*) FROM notifications WHERE read = 0").fetchone()[0]
+    flash = request.query_params.get("msg")
+    return templates.TemplateResponse(request, name, {"nav": nav, "unread": unread, "flash": flash, **ctx})
+
+
+def short_name(name: str) -> str:
+    m = re.search(r"\(([^)]+)\)", name)
+    if m and len(m.group(1)) <= 8:
+        return m.group(1)
+    return name if len(name) <= 18 else name.split()[0]
+
+
+# ------------------------------------------------------------------- calls
+
+VIEWS = [("relevant", "Relevant"), ("new", "New"), ("updated", "Updated"), ("saved", "Saved"), ("all", "All"),
+         ("dismissed", "Dismissed")]
+SORTS = {
+    "relevance": "c.relevance_score IS NULL, c.relevance_score DESC, c.similarity DESC, c.deadline IS NULL, c.deadline",
+    "deadline": "c.deadline IS NULL, c.deadline, c.relevance_score DESC",
+    "budget": "c.budget_eur IS NULL, c.budget_eur DESC",
+    "updated": "COALESCE(c.updated_at, c.first_seen_at) DESC",
+    "newest": "c.first_seen_at DESC, c.id DESC",
+    "source": "s.name, c.deadline IS NULL, c.deadline",
+}
+PAGE_SIZE = 100
+
+
+def _since(days: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+
+
+def _view_clause(view: str, threshold: int) -> tuple[str, list]:
+    since = _since(NEW_DAYS)
+    return {
+        "relevant": ("c.dismissed = 0 AND c.relevance_score >= ?", [threshold]),
+        "new": ("c.dismissed = 0 AND c.seen = 0 AND c.first_seen_at >= ?", [since]),
+        "updated": ("c.dismissed = 0 AND c.updated_at >= ?", [since]),
+        "saved": ("c.saved = 1", []),
+        "dismissed": ("c.dismissed = 1", []),
+    }.get(view, ("c.dismissed = 0", []))
+
+
+def _status_clause(status: str) -> tuple[str, list]:
+    t = date.today().isoformat()
+    return {
+        "active": ("(c.deadline IS NULL OR c.deadline >= ?) AND COALESCE(c.status,'') != 'closed'", [t]),
+        "open": ("(c.deadline IS NULL OR c.deadline >= ?) AND c.status = 'open'", [t]),
+        "forthcoming": ("(c.deadline IS NULL OR c.deadline >= ?) AND c.status = 'forthcoming'", [t]),
+        "closed": ("(c.deadline < ? OR c.status = 'closed')", [t]),
+    }.get(status, ("1=1", []))
+
+
+@app.get("/", response_class=HTMLResponse)
+def calls_page(request: Request, view: str = "", q: str = "", source: str = "", status: str = "active",
+               sort: str = "", min_budget: str = "", page: int = 1):
+    with db.session() as conn:
+        prefs = relevance.get_prefs(conn)
+        has_profile = relevance.has_profile(prefs)
+        threshold = prefs["min_relevance"]
+        view = view if view in dict(VIEWS) else ("relevant" if has_profile else "all")
+        sort = sort if sort in SORTS else ("updated" if view == "updated" else "relevance" if has_profile else "deadline")
+        page = max(1, page)
+
+        base_where, base_args = [], []
+        sc, sa = _status_clause(status)
+        base_where.append(sc)
+        base_args += sa
+        if source.isdigit():
+            base_where.append("c.id IN (SELECT call_id FROM call_sources WHERE source_id = ?)")
+            base_args.append(int(source))
+        if q.strip():
+            like = f"%{q.strip()}%"
+            base_where.append("(c.title LIKE ? OR c.programme LIKE ? OR c.summary LIKE ? OR c.description LIKE ? "
+                              "OR c.external_id LIKE ? OR c.keywords LIKE ? OR c.extra LIKE ?)")
+            base_args += [like] * 7
+        if min_budget.isdigit():
+            base_where.append("c.budget_eur >= ?")
+            base_args.append(float(min_budget))
+
+        counts = {}
+        for key, _ in VIEWS:
+            vc, va = _view_clause(key, threshold)
+            counts[key] = conn.execute(
+                f"SELECT COUNT(*) FROM calls c WHERE {' AND '.join([vc, *base_where])}", [*va, *base_args]
+            ).fetchone()[0]
+
+        vc, va = _view_clause(view, threshold)
+        where = " AND ".join([vc, *base_where])
+        args = [*va, *base_args]
+        total = counts[view]
+        offset = (page - 1) * PAGE_SIZE
+        rows = conn.execute(
+            f"""SELECT c.*, s.name AS source_name FROM calls c JOIN sources s ON s.id = c.source_id
+                WHERE {where} ORDER BY {SORTS[sort]} LIMIT ? OFFSET ?""",
+            [*args, PAGE_SIZE, offset],
+        ).fetchall()
+
+        call_sources: dict[int, list] = {}
+        if rows:
+            ids = [r["id"] for r in rows]
+            for r in conn.execute(
+                f"""SELECT cs.call_id, cs.url, s.name FROM call_sources cs JOIN sources s ON s.id = cs.source_id
+                    WHERE cs.call_id IN ({','.join('?' * len(ids))}) ORDER BY cs.id""",
+                ids,
+            ):
+                call_sources.setdefault(r["call_id"], []).append({"url": r["url"], "name": r["name"], "short": short_name(r["name"])})
+        sources = conn.execute("SELECT id, name FROM sources ORDER BY name").fetchall()
+        last_scan = conn.execute("SELECT MAX(last_success_at) FROM sources").fetchone()[0]
+
+    f = {"view": view, "q": q, "source": source, "status": status, "sort": sort, "min_budget": min_budget}
+
+    def link(**overrides):
+        params = {**f, "page": page, **overrides}
+        return "/?" + urlencode({k: v for k, v in params.items() if v not in (None, "", 1) or k == "view"})
+
+    return render(
+        request, "calls.html", "calls", rows=rows, total=total, counts=counts, views=VIEWS, f=f, link=link,
+        page=page, offset=offset, sources=sources, call_sources=call_sources, has_profile=has_profile,
+        threshold=threshold, new_since=_since(NEW_DAYS), last_scan=last_scan,
+    )
+
+
+@app.post("/calls/mark-seen")
+def mark_seen(request: Request):
+    with db.session() as conn:
+        conn.execute("UPDATE calls SET seen = 1 WHERE seen = 0")
+    return RedirectResponse(request.headers.get("referer") or "/", status_code=303)
+
+
+@app.get("/calls/{call_id}", response_class=HTMLResponse)
+def call_page(request: Request, call_id: int):
+    with db.session() as conn:
+        c = conn.execute(
+            "SELECT c.*, s.kind AS source_kind, s.name AS source_name FROM calls c JOIN sources s ON s.id = c.source_id WHERE c.id = ?",
+            (call_id,),
+        ).fetchone()
+        if not c:
+            return HTMLResponse("Call not found", 404)
+        conn.execute("UPDATE calls SET seen = 1 WHERE id = ?", (call_id,))
+        conn.execute("UPDATE notifications SET read = 1 WHERE call_id = ? AND read = 0", (call_id,))
+        sources = conn.execute(
+            "SELECT cs.url, s.name FROM call_sources cs JOIN sources s ON s.id = cs.source_id WHERE cs.call_id = ? ORDER BY cs.id",
+            (call_id,),
+        ).fetchall()
+        changes = conn.execute(
+            "SELECT * FROM call_changes WHERE call_id = ? ORDER BY changed_at DESC, id DESC", (call_id,)
+        ).fetchall()
+        has_profile = relevance.has_profile(relevance.get_prefs(conn))
+    return render(
+        request, "call.html", "calls", c=c, sources=sources, changes=changes, docs=db.loads(c["documents"], []),
+        extra=db.loads(c["extra"], {}), labels=store.FIELD_LABELS, has_profile=has_profile,
+    )
+
+
+@app.post("/api/calls/{call_id}/{action}")
+def call_action(call_id: int, action: str):
+    sql = {
+        "save": "UPDATE calls SET saved = 1, dismissed = 0 WHERE id = ?",
+        "unsave": "UPDATE calls SET saved = 0 WHERE id = ?",
+        "dismiss": "UPDATE calls SET dismissed = 1, saved = 0 WHERE id = ?",
+        "restore": "UPDATE calls SET dismissed = 0 WHERE id = ?",
+    }
+    if action == "refresh":
+        queued = scanner.enqueue("refresh_call", call_id)
+        return {"ok": True, "queued": queued}
+    if action not in sql:
+        return JSONResponse({"ok": False, "error": "unknown action"}, 400)
+    with db.session() as conn:
+        conn.execute(sql[action], (call_id,))
+        if action == "save":
+            conn.execute("UPDATE calls SET needs_detail = 1 WHERE id = ? AND detail_fetched_at IS NULL", (call_id,))
+    return {"ok": True}
+
+
+# ----------------------------------------------------------------- deadlines
+
+@app.get("/deadlines", response_class=HTMLResponse)
+def deadlines_page(request: Request, scope: str = "relevant"):
+    with db.session() as conn:
+        prefs = relevance.get_prefs(conn)
+        where = "c.saved = 1" if scope == "saved" else "(c.saved = 1 OR c.relevance_score >= ?)"
+        args = [] if scope == "saved" else [prefs["min_relevance"]]
+        rows = conn.execute(
+            f"""SELECT c.*, s.name AS source_name FROM calls c JOIN sources s ON s.id = c.source_id
+                WHERE c.dismissed = 0 AND c.deadline >= ? AND {where} ORDER BY c.deadline, c.relevance_score DESC""",
+            [date.today().isoformat(), *args],
+        ).fetchall()
+    groups = [("Next 7 days", []), ("8–30 days", []), ("1–3 months", []), ("Later", [])]
+    for r in rows:
+        n = _days(r["deadline"])
+        idx = 0 if n <= 7 else 1 if n <= 30 else 2 if n <= 92 else 3
+        groups[idx][1].append(r)
+    return render(request, "deadlines.html", "deadlines", groups=groups, scope=scope, total=len(rows))
+
+
+# ------------------------------------------------------------------- sources
+
+@app.get("/sources", response_class=HTMLResponse)
+def sources_page(request: Request):
+    with db.session() as conn:
+        sources = conn.execute(
+            """SELECT s.*, (SELECT COUNT(*) FROM call_sources cs WHERE cs.source_id = s.id) AS n_calls,
+                 (SELECT COUNT(*) FROM call_sources cs JOIN calls c ON c.id = cs.call_id WHERE cs.source_id = s.id
+                    AND c.relevance_score >= (SELECT min_relevance FROM preferences WHERE id = 1)) AS n_relevant
+               FROM sources s ORDER BY s.id"""
+        ).fetchall()
+        runs = conn.execute(
+            "SELECT r.*, s.name FROM scan_runs r JOIN sources s ON s.id = r.source_id ORDER BY r.id DESC LIMIT 25"
+        ).fetchall()
+        month_credits = conn.execute(
+            "SELECT COALESCE(SUM(credits), 0) FROM scan_runs WHERE started_at >= ?", (_since(30),)
+        ).fetchone()[0]
+    return render(
+        request, "sources.html", "sources", sources=sources, runs=runs, credits=firecrawl_credits(),
+        month_credits=month_credits, job=scanner.status(), default_interval=config.DEFAULT_SCAN_INTERVAL_HOURS,
+    )
+
+
+def _valid_url(url: str) -> bool:
+    p = urlsplit(url.strip())
+    return p.scheme in ("http", "https") and bool(p.netloc)
+
+
+@app.post("/sources")
+def add_source(name: str = Form(""), url: str = Form(...), interval: int = Form(36), max_pages: int = Form(1)):
+    url = url.strip()
+    if not _valid_url(url):
+        return RedirectResponse("/sources?msg=Please+enter+a+valid+http(s)+URL", 303)
+    kind = "eu_portal" if "ec.europa.eu/info/funding-tenders" in url else "web"
+    name = name.strip() or urlsplit(url).netloc.removeprefix("www.")
+    with db.session() as conn:
+        if conn.execute("SELECT 1 FROM sources WHERE url = ?", (url,)).fetchone():
+            return RedirectResponse("/sources?msg=This+URL+is+already+monitored", 303)
+        sid = conn.execute(
+            "INSERT INTO sources (name, url, kind, scan_interval_hours, max_pages, created_at) VALUES (?,?,?,?,?,?)",
+            (name, url, kind, max(1, interval), max(1, min(10, max_pages)), db.now()),
+        ).lastrowid
+    scanner.enqueue("scan", sid)
+    return RedirectResponse("/sources?msg=Source+added+-+first+scan+queued", 303)
+
+
+@app.post("/sources/{source_id}/edit")
+def edit_source(source_id: int, name: str = Form(...), url: str = Form(...), interval: int = Form(36),
+                max_pages: int = Form(1)):
+    if not _valid_url(url):
+        return RedirectResponse("/sources?msg=Please+enter+a+valid+http(s)+URL", 303)
+    with db.session() as conn:
+        conn.execute(
+            "UPDATE sources SET name = ?, url = ?, scan_interval_hours = ?, max_pages = ? WHERE id = ?",
+            (name.strip(), url.strip(), max(1, interval), max(1, min(10, max_pages)), source_id),
+        )
+    return RedirectResponse("/sources?msg=Source+updated", 303)
+
+
+@app.post("/sources/{source_id}/toggle")
+def toggle_source(source_id: int):
+    with db.session() as conn:
+        conn.execute("UPDATE sources SET enabled = 1 - enabled WHERE id = ?", (source_id,))
+    return RedirectResponse("/sources", 303)
+
+
+@app.post("/sources/{source_id}/delete")
+def delete_source(source_id: int):
+    with db.session() as conn:
+        conn.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+    return RedirectResponse("/sources?msg=Source+and+its+calls+deleted", 303)
+
+
+@app.post("/sources/{source_id}/scan")
+def scan_now(source_id: int):
+    scanner.enqueue("scan", source_id)
+    return RedirectResponse("/sources?msg=Scan+queued", 303)
+
+
+@app.post("/sources/scan-all")
+def scan_all():
+    with db.session() as conn:
+        ids = [r["id"] for r in conn.execute("SELECT id FROM sources WHERE enabled = 1 ORDER BY id")]
+    for sid in ids:
+        scanner.enqueue("scan", sid)
+    return RedirectResponse("/sources?msg=Scans+queued", 303)
+
+
+# ------------------------------------------------------------------ settings
+
+@app.get("/settings", response_class=HTMLResponse)
+def settings_page(request: Request):
+    with db.session() as conn:
+        prefs = relevance.get_prefs(conn)
+        scored = conn.execute("SELECT COUNT(*) FROM calls WHERE relevance_version = ?", (prefs["version"],)).fetchone()[0]
+    return render(request, "settings.html", "settings", prefs=prefs, scored=scored, job=scanner.status())
+
+
+@app.post("/settings")
+def save_settings(keywords: str = Form(""), research_areas: str = Form(""), description: str = Form(""),
+                  min_relevance: int = Form(50), reassess: str = Form("")):
+    with db.session() as conn:
+        changed = relevance.save_prefs(conn, keywords, research_areas, description, max(0, min(100, min_relevance)))
+    if changed or reassess:
+        scanner.enqueue("reassess")
+        return RedirectResponse("/settings?msg=Saved+-+reassessing+all+calls+in+the+background", 303)
+    return RedirectResponse("/settings?msg=Saved", 303)
+
+
+# ------------------------------------------------------------- notifications
+
+@app.get("/notifications", response_class=HTMLResponse)
+def notifications_page(request: Request):
+    with db.session() as conn:
+        items = conn.execute(
+            """SELECT n.*, c.title AS call_title, s.name AS source_name FROM notifications n
+               LEFT JOIN calls c ON c.id = n.call_id LEFT JOIN sources s ON s.id = n.source_id
+               ORDER BY n.id DESC LIMIT 300"""
+        ).fetchall()
+    return render(request, "notifications.html", "notifications", items=items)
+
+
+@app.post("/notifications/read-all")
+def read_all():
+    with db.session() as conn:
+        conn.execute("UPDATE notifications SET read = 1 WHERE read = 0")
+    return RedirectResponse("/notifications", 303)
+
+
+# ----------------------------------------------------------------------- api
+
+@app.get("/api/status")
+def api_status():
+    st = scanner.status()
+    label = None
+    if st["current"]:
+        kind, arg = st["current"]
+        if kind == "scan":
+            with db.session() as conn:
+                row = conn.execute("SELECT name FROM sources WHERE id = ?", (arg,)).fetchone()
+            label = f"Scanning {row['name'] if row else arg}…"
+        elif kind == "reassess":
+            label = "Reassessing relevance…"
+        else:
+            label = "Analysing call page…"
+    with db.session() as conn:
+        unread = conn.execute("SELECT COUNT(*) FROM notifications WHERE read = 0").fetchone()[0]
+    return {"busy": bool(st["current"]), "label": label, "pending": len(st["pending"]), "unread": unread}
+
+
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}

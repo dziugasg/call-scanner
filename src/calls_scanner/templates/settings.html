@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Interests{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Research &amp; business interests</h1></div>
+<form method="post" action="/settings" class="settings">
+  <p class="muted">The AI reads these to judge every call semantically, not just by keyword matches, so plain-language
+    descriptions work best. Saving changes reassesses all calls in the background.</p>
+  <label>Keywords
+    <textarea name="keywords" rows="3" placeholder="e.g. rare diseases, machine learning, medical imaging, biobanks">{{ prefs.keywords }}</textarea>
+  </label>
+  <label>Research areas
+    <textarea name="research_areas" rows="3" placeholder="e.g. computational biology; AI for diagnostics; health data platforms">{{ prefs.research_areas }}</textarea>
+  </label>
+  <label>Description of research activities, technological capabilities and business interests
+    <textarea name="description" rows="9" placeholder="Who you are (university group, SME, startup…), what you do, what you can build or offer, what kind of projects and partners you're looking for, typical project size…">{{ prefs.description }}</textarea>
+  </label>
+  <label class="inline-label">Relevance threshold
+    <input type="number" name="min_relevance" min="0" max="100" value="{{ prefs.min_relevance }}" class="num">
+    <span class="muted small">Calls scoring at or above this appear under "Relevant" and trigger notifications.</span>
+  </label>
+  <div class="row">
+    <button class="btn btn-primary">Save</button>
+    <button class="btn" name="reassess" value="1">Save &amp; reassess all calls</button>
+    <span class="muted small">{% if prefs.updated_at %}Last updated {{ prefs.updated_at|ago }} · {% endif %}{{ scored }} calls scored with the current profile
+      {% if job.current and job.current[0] == 'reassess' %} · <strong>reassessing now…</strong>{% endif %}</span>
+  </div>
+</form>
+{% endblock %}

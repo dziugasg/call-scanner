@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ c.title|truncate(60) }}{% endblock %}
+{% block content %}
+{% set st = c|status %}
+<div class="detail" data-id="{{ c.id }}">
+  <div class="crumbs"><a href="javascript:history.back()">← Back</a></div>
+  <div class="detail-head">
+    <div>
+      <h1>{{ c.title }}</h1>
+      <div class="sub">
+        {% if c.programme %}{{ c.programme }}{% endif %}
+        {% if c.external_id and extra.identifier %} · {{ extra.identifier }}{% elif c.external_id and c.source_kind != 'eu_portal' %} · {{ c.external_id }}{% endif %}
+        {% if extra.type %} · {{ extra.type }}{% endif %}
+      </div>
+    </div>
+    <div class="detail-actions">
+      <button class="btn star-btn {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}">{{ '★ Saved' if c.saved else '☆ Save' }}</button>
+      {% if c.dismissed %}<button class="btn" data-action="restore">↺ Restore</button>
+      {% else %}<button class="btn" data-action="dismiss">✕ Dismiss</button>{% endif %}
+      <a class="btn btn-primary" href="{{ c.url }}" target="_blank" rel="noopener">Open original ↗</a>
+    </div>
+  </div>
+
+  <div class="facts">
+    <div><label>Status</label><span class="st st-{{ st }}">{{ st }}</span>{% if c.removed_from_source %} <span class="muted" title="No longer shown on the source website">· delisted</span>{% endif %}</div>
+    <div><label>Opens</label>{{ c.opening_date|d or '—' }}</div>
+    <div><label>Deadline</label>{{ c.deadline|d or '—' }}{% if c.deadline and st != 'closed' %} <span class="{{ c.deadline|urgency }}">({{ c.deadline|days_left }})</span>{% endif %}
+      {% if c.deadline_note %}<div class="sub">{{ c.deadline_note }}</div>{% endif %}</div>
+    <div><label>Budget</label>{{ c.budget_text or (c.budget_eur|money) or '—' }}</div>
+    <div><label>Per project</label>{{ c.funding_per_project or '—' }}</div>
+    <div><label>Listed on</label>{% for s in sources %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src">{{ s.name }} ↗</a>{% endfor %}</div>
+  </div>
+
+  <section class="card relevance">
+    <h2>Relevance</h2>
+    {% if c.relevance_score is not none %}
+      <div class="rel-row">{{ c.relevance_score|score_pill(None, True) }} <span>{{ c.relevance_reason }}</span></div>
+    {% elif has_profile %}
+      <p class="muted">Not scored. {% if c.similarity is not none %}Semantic similarity to your interests: {{ '%.2f'|format(c.similarity) }} (outside the top matches sent for AI review).{% endif %}</p>
+    {% else %}
+      <p class="muted"><a href="/settings">Add your interests</a> to get an AI relevance assessment.</p>
+    {% endif %}
+  </section>
+
+  {% if c.description or c.summary %}
+  <section class="card"><h2>Description</h2><div class="prose">{{ (c.description or c.summary)|nl }}</div></section>
+  {% endif %}
+
+  {% if c.eligibility %}
+  <section class="card"><h2>Eligibility &amp; conditions</h2><div class="prose collapsible">{{ c.eligibility|nl }}</div></section>
+  {% endif %}
+
+  {% if docs %}
+  <section class="card"><h2>Documents</h2>
+    <ul class="docs">{% for d in docs %}<li><a href="{{ d.url }}" target="_blank" rel="noopener">{{ d.title }}</a></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Change history</h2>
+    {% if changes %}
+    <table class="changes">
+      <thead><tr><th>When</th><th>Field</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>{% for ch in changes %}
+        <tr><td class="nowrap">{{ ch.changed_at|dt }}</td><td>{{ labels.get(ch.field, ch.field) }}</td>
+          <td class="old">{{ (ch.old_value or '—')|truncate(300) }}</td><td class="new">{{ (ch.new_value or '—')|truncate(300) }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+    {% else %}<p class="muted">No changes detected since first seen {{ c.first_seen_at|dt }}.</p>{% endif %}
+  </section>
+
+  <div class="footnote muted">
+    First seen {{ c.first_seen_at|dt }} · last seen on the website {{ c.last_seen_at|ago }}
+    · {% if c.detail_fetched_at %}call page analysed {{ c.detail_fetched_at|ago }}{% else %}call page not analysed yet{% endif %}
+    {% if c.detail_error %}<span class="err"> · last page fetch failed: {{ c.detail_error|truncate(160) }}</span>{% endif %}
+    · <button class="link-btn" data-action="refresh" title="{{ 'Uses 1 Firecrawl credit' if c.source_kind != 'eu_portal' else 'Free (EU API)' }}">Re-analyse now</button>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Notifications</h1>
+  {% if unread %}<form method="post" action="/notifications/read-all" class="inline"><button class="btn btn-sm">Mark all read</button></form>{% endif %}
+</div>
+{% if items %}
+<ul class="notes">
+  {% for n in items %}
+  <li class="{{ 'unread' if not n.read }} kind-{{ n.kind }}">
+    <span class="kind">{{ {'new_relevant': 'New', 'change': 'Changed', 'scan_error': 'Error'}.get(n.kind, n.kind) }}</span>
+    <span class="msg">{% if n.call_id %}<a href="/calls/{{ n.call_id }}">{{ n.message }}</a>{% elif n.source_id %}<a href="/sources">{{ n.message }}</a>{% else %}{{ n.message }}{% endif %}</span>
+    <span class="when muted">{{ n.created_at|ago }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<div class="empty">No notifications yet. You'll be notified about newly found relevant calls, changes to saved calls and scan errors.</div>
+{% endif %}
+{% endblock %}
