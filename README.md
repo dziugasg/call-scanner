@@ -7,7 +7,7 @@ interests, tracks changes, and shows everything in one dashboard.
 
 | Step | What happens | Tool |
 |---|---|---|
-| Monitor | Every source is scanned automatically (default every 36 h) by a background scheduler inside the server process, whether or not the dashboard is open. | built-in scheduler |
+| Monitor | Every source is scanned automatically (default every 4 days) by a background scheduler inside the server process, whether or not the dashboard is open. | built-in scheduler |
 | Fetch | Website listing pages are fetched live (JavaScript rendered, cookie banners removed). The EU Funding & Tenders portal is read through its official public search API instead (free, structured). | Firecrawl, EU SEDIA API |
 | Extract | The AI reads each listing page and returns every call: title, programme, URL, opening date, deadline, status, budget. For relevant or saved calls it also opens the call's own page and extracts description, eligibility, funding per project and documents. Text stays in the original language. | Gemini (`gemini-3.5-flash`) |
 | De-duplicate | One call listed on several websites becomes one entry ("Listed on: LMT, Eureka"): same URL, same title, or the same deadline plus AI confirmation, which also matches Lithuanian and English versions of a call. | Gemini |
@@ -20,7 +20,7 @@ interests, tracks changes, and shows everything in one dashboard.
 - A call's own page is only scraped (1 credit) when the call is **saved** or **relevant**, at most `MAX_DETAIL_SCRAPES_PER_SCAN`
   per source scan. Relevant calls are re-checked every 7 days and saved calls every 2 days, or immediately when their listing entry changes.
 - The EU portal uses no Firecrawl credits.
-- Expect roughly 150–300 credits/month with the defaults. Credits left and credits used are shown on the Sources page.
+- Expect roughly 100–200 credits/month with the defaults. Credits left and credits used are shown on the Sources page.
 
 ## Run locally
 

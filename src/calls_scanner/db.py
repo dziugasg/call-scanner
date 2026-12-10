@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS sources (
   url TEXT NOT NULL UNIQUE,
   kind TEXT NOT NULL DEFAULT 'web',            -- web | eu_portal
   enabled INTEGER NOT NULL DEFAULT 1,
-  scan_interval_hours INTEGER NOT NULL DEFAULT 36,
+  scan_interval_hours INTEGER NOT NULL DEFAULT 96,
   max_pages INTEGER NOT NULL DEFAULT 1,        -- listing pages to follow (web sources)
   created_at TEXT NOT NULL,
   last_scan_at TEXT,

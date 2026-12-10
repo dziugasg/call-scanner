@@ -27,7 +27,7 @@ GEMINI_EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")
 # Background monitoring
 SCHEDULER_ENABLED = os.getenv("SCHEDULER_ENABLED", "1") not in ("0", "false", "no")
 SCHEDULER_TICK_MINUTES = _int("SCHEDULER_TICK_MINUTES", 15)
-DEFAULT_SCAN_INTERVAL_HOURS = _int("DEFAULT_SCAN_INTERVAL_HOURS", 36)
+DEFAULT_SCAN_INTERVAL_HOURS = _int("DEFAULT_SCAN_INTERVAL_HOURS", 96)  # every 4 days
 
 # Cost controls
 MAX_DETAIL_SCRAPES_PER_SCAN = _int("MAX_DETAIL_SCRAPES_PER_SCAN", 15)  # Firecrawl credits per source scan
