@@ -61,6 +61,15 @@ def profile_kind(url: str) -> str:
     return "web"
 
 
+def normalize_profile_url(url: str) -> str:
+    """ResearchGate profile links often carry a page or tab (".../profile/Name/4", ".../profile/Name/research").
+    Those pages show no publication list to logged-out visitors, so always use the profile's main page."""
+    m = re.match(r"https?://(?:www\.)?researchgate\.net/profile/([^/?#]+)", url.strip(), re.I)
+    if m:
+        return f"https://www.researchgate.net/profile/{m.group(1)}"
+    return url.strip()
+
+
 # ------------------------------------------------------------------ helpers
 
 def title_key(title: str) -> str:
@@ -380,6 +389,7 @@ PAGE URL: {url}
 
 
 def fetch_web(url: str) -> tuple[list[dict], int]:
+    url = normalize_profile_url(url)
     data = firecrawl_scrape(url, formats=("markdown",))
     md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", data.get("markdown") or "")
     credits = int((data.get("metadata") or {}).get("creditsUsed") or 1)

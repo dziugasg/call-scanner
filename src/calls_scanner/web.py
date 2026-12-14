@@ -609,7 +609,7 @@ def scientists_manage(request: Request):
 def _add_links(conn, scientist_id: int, text: str) -> int:
     added = 0
     for url in re.split(r"[\s,]+", text or ""):
-        url = url.strip()
+        url = publications.normalize_profile_url(url)
         if _valid_url(url):
             cur = conn.execute(
                 "INSERT OR IGNORE INTO scientist_profiles (scientist_id, url, kind, created_at) VALUES (?,?,?,?)",
