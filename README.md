@@ -64,6 +64,16 @@ Ideas can be saved, dismissed, regenerated or downloaded as a **PDF** (one page 
 gaps); a call's page also offers **Draft project idea** for any single call. PDF export needs a Unicode TrueType font:
 DejaVu Sans (installed in the Docker image) or Arial on macOS, or set `PDF_FONT` / `PDF_FONT_BOLD`.
 
+## Partners
+
+Known universities, hospitals/clinics, companies and individual scientists to build consortia with (full name, short
+name, type, country, link, institution, your notes). When a partner is added, its website is read (free; ResearchGate
+profiles cost 1 Firecrawl credit) and Gemini writes a short, editable expertise profile with capability tags.
+
+The partner list feeds **Project ideas**: drafting proposes a consortium from known partners with a role for each,
+and the reviewer marks which gaps a known partner could cover, so readiness reflects what is still missing.
+Use **Re-evaluate ideas** after changing the list to redraft and re-score all active ideas.
+
 ## Run locally
 
 Requires [uv](https://docs.astral.sh/uv/).
@@ -117,6 +127,7 @@ src/calls_scanner/
   store.py          matching, change tracking, notifications
   ideas.py          Project ideas: call-publication matching, screening, drafting and review
   pdf.py            PDF export of a project idea
+  partners.py       Partners: website-based expertise profiles, partner list for idea prompts
   publications.py   Scientists: profile fetchers (PubMed, OpenAlex, Scholar, ResearchGate, web), merging, enrichment
   db.py             SQLite schema, default sources and scientists
 ```

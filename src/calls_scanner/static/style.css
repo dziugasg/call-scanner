@@ -352,3 +352,21 @@ ul.support { font-size: 12.5px; }
 .idea-text .summary, .meter-note { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
 .idea-text .summary { -webkit-line-clamp: 4; }
 .meter-note { -webkit-line-clamp: 3; }
+
+/* ---- partners ---- */
+.ptype { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 1px 8px; border-radius: 10px; white-space: nowrap; }
+.pt-university { background: #eef3ff; color: #2557d6; }
+.pt-hospital { background: #fee4e2; color: #b42318; }
+.pt-company { background: #ecfdf3; color: #067647; }
+.pt-scientist { background: #f4ebff; color: #6927da; }
+table.partners td.expertise { max-width: 560px; font-size: 12.5px; line-height: 1.45; color: #344054; }
+.partner-form input { min-width: 140px; }
+.consortium { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+.partner-chip { display: inline-flex; gap: 4px; align-items: baseline; font-size: 12px; padding: 2px 9px; border-radius: 10px; }
+.partner-chip a { font-weight: 700; color: inherit; }
+.partner-chip .role { color: #475467; font-size: 11.5px; }
+.gap b { font-weight: 600; color: var(--green); margin-left: 4px; }
+.gap.covered { background: #f0fdf4; }
+.covered-by { color: var(--green); font-size: 12px; font-weight: 600; }
+.exp-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.busy-tag { font-size: 12px; font-weight: 500; color: var(--accent); background: var(--accent-soft); padding: 2px 9px; border-radius: 10px; }

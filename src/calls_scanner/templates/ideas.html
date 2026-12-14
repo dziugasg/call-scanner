@@ -15,8 +15,9 @@
   <h1>Project ideas</h1>
   <div class="head-meta">
     {% if last_run %}last search {{ last_run|ago }} · {% endif %}
-    {% if running %}<span class="st st-running">searching…</span>
-    {% else %}<form method="post" action="/ideas/generate" class="inline"><button class="btn btn-sm btn-primary" {{ 'disabled' if not n_pubs }}>Find new ideas</button></form>{% endif %}
+    {% if running %}<span class="busy-tag">working on ideas…</span>
+    {% else %}<form method="post" action="/ideas/refresh-all" class="inline"><button class="btn btn-sm" title="Redraft and re-score all active ideas, e.g. after changing partners">Re-evaluate all</button></form>
+    <form method="post" action="/ideas/generate" class="inline"><button class="btn btn-sm btn-primary" {{ 'disabled' if not n_pubs }}>Find new ideas</button></form>{% endif %}
   </div>
 </div>
 
@@ -27,7 +28,7 @@
   <div class="ov ov-weak"><strong>{{ bands.weak }}</strong><span>weak (&lt; 55)</span></div>
   <div class="ov-legend muted small">
     <strong>Fit</strong> = 40% call fit + 35% team expertise + 25% readiness, scored by a strict AI reviewer.
-    <strong>Readiness</strong> is high when few partners, skills or eligibility checks are missing.
+    <strong>Readiness</strong> is high when few partners, skills or eligibility checks are missing after using your <a href="/partners">known partners</a>.
     Based on {{ n_pubs }} publications of the tracked scientists; no Firecrawl credits used.
   </div>
 </div>
@@ -106,13 +107,25 @@
           </span>
         {% endfor %}
       </div>
+      {% set cons = loads(i.consortium, []) %}
+      {% if cons %}
+      <div class="consortium">
+        <span class="gaps-label">Consortium:</span>
+        {% for m in cons %}{% set pp = partners.get(m.partner_id) %}
+          <span class="partner-chip pt-{{ pp.partner_type if pp else 'company' }}" title="{{ m.role }}">
+            <a href="/partners">{{ (pp.short_name or pp.name) if pp else m.name }}</a>{% if pp and pp.country %}<span class="muted"> · {{ pp.country }}</span>{% endif %}
+            <span class="role">{{ m.role|truncate(60) }}</span>
+          </span>
+        {% endfor %}
+      </div>
+      {% endif %}
     </div>
   </div>
 
   {% if gaps %}
   <div class="gaps">
     <span class="gaps-label">To close:</span>
-    {% for g in gaps %}<span class="gap sev-{{ g.severity }}" title="{{ g.severity }} · {{ g.kind }}"><i></i>{{ g.text }}</span>{% endfor %}
+    {% for g in gaps %}<span class="gap sev-{{ g.severity }} {{ 'covered' if g.covered_by }}" title="{{ g.severity }} · {{ g.kind }}{% if g.covered_by %} · could be covered by {{ g.covered_by }}{% endif %}"><i></i>{{ g.text }}{% if g.covered_by %}<b>→ {{ g.covered_by }}</b>{% endif %}</span>{% endfor %}
   </div>
   {% endif %}
 
@@ -135,7 +148,7 @@
         {% if i.fit_reason %}<p class="muted">{{ i.fit_reason }}</p>{% endif %}
         <h3>Gaps &amp; partners to find <span class="h-score s-{{ band(i.score_ready) }}">readiness {{ i.score_ready if i.score_ready is not none else '–' }}/100</span></h3>
         {% if gaps %}
-        <ul class="gap-rows">{% for g in gaps %}<li><span class="sev sev-{{ g.severity }}">{{ g.severity }}</span> <span class="kind">{{ g.kind }}</span> {{ g.text }}</li>{% endfor %}</ul>
+        <ul class="gap-rows">{% for g in gaps %}<li><span class="sev sev-{{ g.severity }}">{{ g.severity }}</span> <span class="kind">{{ g.kind }}</span> {{ g.text }}{% if g.covered_by %} <span class="covered-by">→ known partner: {{ g.covered_by }}</span>{% endif %}</li>{% endfor %}</ul>
         {% endif %}
         <p class="muted">{{ i.gaps }}</p>
       </div>

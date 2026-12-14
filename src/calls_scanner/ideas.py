@@ -21,6 +21,7 @@ import numpy as np
 from . import db, relevance
 from .clients import ApiError, gemini_embed, gemini_json
 from .sources import eu_portal
+from .partners import match_partner, partners_text
 from .store import notify
 
 log = logging.getLogger(__name__)
@@ -227,21 +228,38 @@ IDEA_SCHEMA = {
         },
         "supporting_publication_ids": {"type": "ARRAY", "items": {"type": "INTEGER"},
                                        "description": "ids of the publications that best prove the needed expertise"},
-        "gaps": {"type": "STRING", "description": "Missing expertise, partners or eligibility checks needed"},
+        "consortium": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"name": {"type": "STRING", "description": "Exactly as in the KNOWN PARTNERS list"},
+                               "role": {"type": "STRING"}},
+                "required": ["name", "role"],
+            },
+            "description": "Known partners to bring in (only from the KNOWN PARTNERS list), with their role",
+        },
+        "gaps": {"type": "STRING", "description": "Expertise, partners or eligibility checks still missing AFTER "
+                                                  "using the known partners"},
     },
     "required": ["fit_score", "fit_reason", "title", "summary", "objectives", "work_packages", "impact",
-                 "call_alignment", "team", "supporting_publication_ids", "gaps"],
+                 "call_alignment", "team", "supporting_publication_ids", "consortium", "gaps"],
 }
 
 IDEA_PROMPT = """You are an experienced grant writer helping a university research team in Lithuania (EU) prepare an
 application. Draft ONE concrete, realistic project idea for the funding call below that builds directly on the team's
 own published work (cite it through supporting_publication_ids). The idea must fit the call's scope, type of action
 and expected outcomes, and should combine the strengths of the team members where it makes sense. Be specific about
-what will be developed, validated or demonstrated. Do not invent results the team has not published; name missing
-expertise or partners in "gaps". Write in English even if the call is in another language.
+what will be developed, validated or demonstrated. Do not invent results the team has not published.
+Propose a consortium from the KNOWN PARTNERS where they genuinely add what the call or the idea needs (e.g. clinical
+validation, industrial uptake, international partners required by the call) - do not add partners without a clear
+role. Name expertise, partner types or countries that are still missing in "gaps". Write in English even if the call
+is in another language.
 
 RESEARCH TEAM:
 {portfolio}
+
+KNOWN PARTNERS (organisations and people the team can invite):
+{partners}
 
 FUNDING CALL [{call_id}]
 Title: {title}
@@ -276,7 +294,7 @@ def draft_idea(conn, match: dict, portfolio: str, authors: dict) -> int | None:
         status=c["status"] or "-", opening=c["opening_date"] or "-", deadline=c["deadline"] or "open",
         deadline_note=f"({c['deadline_note']})" if c["deadline_note"] else "", budget=c["budget_text"] or "-",
         fpp=c["funding_per_project"] or "-", description=_call_text(c, 5000) or "(only the title is known)",
-        eligibility=(c["eligibility"] or "-")[:2000], pubs="\n\n".join(blocks))
+        eligibility=(c["eligibility"] or "-")[:2000], pubs="\n\n".join(blocks), partners=partners_text(conn))
     try:
         idea = gemini_json(prompt, IDEA_SCHEMA, temperature=0.4)
     except ApiError as e:
@@ -290,22 +308,24 @@ def draft_idea(conn, match: dict, portfolio: str, authors: dict) -> int | None:
             (i for n, i in names.items() if n.split()[-1][:6] in (t.get("name") or "").lower()), None)
         team.append({"scientist_id": sid, "name": t.get("name"), "role": t.get("role")})
     valid_pubs = [p for p in idea.get("supporting_publication_ids", []) if p in pub_rows]
+    consortium = [{"partner_id": match_partner(conn, m.get("name")), "name": m.get("name"), "role": m.get("role")}
+                  for m in idea.get("consortium", []) if m.get("name")]
     values = (
         max(0, min(100, int(idea.get("fit_score") or 0))), idea.get("fit_reason"), idea.get("title"), idea.get("acronym"),
         idea.get("summary"), db.dumps(idea.get("objectives", [])), db.dumps(idea.get("work_packages", [])),
         idea.get("impact"), idea.get("call_alignment"), db.dumps(team), db.dumps(valid_pubs), idea.get("gaps"),
-        round(match["score"], 4), db.now(),
+        round(match["score"], 4), db.now(), db.dumps(consortium),
     )
     conn.execute(
         """INSERT INTO project_ideas (fit_score, fit_reason, title, acronym, summary, objectives, work_packages, impact,
-             call_alignment, team, publication_ids, gaps, match_score, created_at, call_id)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+             call_alignment, team, publication_ids, gaps, match_score, created_at, consortium, call_id)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(call_id) DO UPDATE SET fit_score = excluded.fit_score, fit_reason = excluded.fit_reason,
              title = excluded.title, acronym = excluded.acronym, summary = excluded.summary,
              objectives = excluded.objectives, work_packages = excluded.work_packages, impact = excluded.impact,
              call_alignment = excluded.call_alignment, team = excluded.team, publication_ids = excluded.publication_ids,
              gaps = excluded.gaps, match_score = excluded.match_score, updated_at = excluded.created_at, seen = 0,
-             evaluated_at = NULL""",
+             consortium = excluded.consortium, evaluated_at = NULL""",
         (*values, c["id"]))
     conn.commit()
     return conn.execute("SELECT id FROM project_ideas WHERE call_id = ?", (c["id"],)).fetchone()["id"]
@@ -331,6 +351,8 @@ REVIEW_SCHEMA = {
                     "text": {"type": "STRING", "description": "What is missing, concretely (max ~15 words)"},
                     "kind": {"type": "STRING", "enum": ["partner", "expertise", "eligibility", "resources", "data", "other"]},
                     "severity": {"type": "STRING", "enum": ["high", "medium", "low"]},
+                    "covered_by": {"type": "STRING", "nullable": True,
+                                   "description": "Name of a KNOWN PARTNER that could close this gap, if any"},
                 },
                 "required": ["text", "kind", "severity"],
             },
@@ -358,6 +380,12 @@ Give each a one-sentence note. List the concrete gaps (partners, expertise, elig
 severity. Write in English.
 
 TEAM: {team}
+
+KNOWN PARTNERS the team can invite (count a gap as largely solved when a known partner clearly covers it, and set
+covered_by; readiness should reflect what is still missing after the proposed consortium):
+{partners}
+
+PROPOSED CONSORTIUM: {consortium}
 
 CALL: {call_title}
 Programme: {programme} | Deadline: {deadline} | Per project: {fpp}
@@ -396,7 +424,8 @@ def review_idea(conn, idea_id: int) -> bool:
         eligibility=(i["eligibility"] or "-")[:1500], title=i["title"], summary=i["summary"],
         objectives="; ".join(db.loads(i["objectives"], [])), wps="; ".join(db.loads(i["work_packages"], [])),
         roles="; ".join(f"{t['name']}: {t['role']}" for t in db.loads(i["team"], [])), gaps=i["gaps"] or "-",
-        pubs="; ".join(pubs) or "-")
+        pubs="; ".join(pubs) or "-", partners=partners_text(conn),
+        consortium="; ".join(f"{m['name']}: {m['role']}" for m in db.loads(i["consortium"], [])) or "(none proposed)")
     try:
         r = gemini_json(prompt, REVIEW_SCHEMA, temperature=0.1)
     except ApiError as e:
@@ -407,6 +436,8 @@ def review_idea(conn, idea_id: int) -> bool:
     overall = round(WEIGHTS["call"] * sc + WEIGHTS["team"] * st + WEIGHTS["ready"] * sr)
     order = {"high": 0, "medium": 1, "low": 2}
     gaps = sorted(r.get("gaps", []), key=lambda g: order.get(g.get("severity"), 3))
+    for g in gaps:
+        g["covered_by_id"] = match_partner(conn, g.get("covered_by"))
     review = {"verdict": r.get("verdict"), "notes": {"call": r.get("call_fit_note"), "team": r.get("team_expertise_note"),
                                                      "ready": r.get("readiness_note")}, "gaps": gaps}
     conn.execute(
@@ -432,6 +463,20 @@ def _prepare(conn, call_rows) -> None:
 
 
 # --------------------------------------------------------------------- run
+
+def refresh_all(trigger: str = "manual") -> dict:
+    """Redraft and re-review every active idea (e.g. after the partner list changed)."""
+    conn = db.connect()
+    try:
+        ids = [r["call_id"] for r in conn.execute(
+            """SELECT i.call_id FROM project_ideas i JOIN calls c ON c.id = i.call_id
+               WHERE i.dismissed = 0 AND (c.deadline IS NULL OR c.deadline >= date('now')) ORDER BY i.fit_score DESC""")]
+    finally:
+        conn.close()
+    done = sum(generate(cid, trigger).get("drafted", 0) for cid in ids)
+    log.info("Refreshed %s of %s ideas", done, len(ids))
+    return {"refreshed": done}
+
 
 def generate(call_id: int | None = None, trigger: str = "manual") -> dict:
     """Find new ideas (or regenerate the idea for one call). Returns stats."""

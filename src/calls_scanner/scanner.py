@@ -265,6 +265,14 @@ def _worker() -> None:
                 from . import ideas
 
                 ideas.generate(arg, trigger)
+            elif kind == "ideas_refresh":
+                from . import ideas
+
+                ideas.refresh_all(trigger)
+            elif kind == "profile_partner":
+                from .partners import profile_partner
+
+                profile_partner(arg)
         except Exception:  # noqa: BLE001
             log.exception("Job %s(%s) crashed", kind, arg)
         finally:

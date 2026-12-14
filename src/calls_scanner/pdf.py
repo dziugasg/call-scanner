@@ -220,6 +220,21 @@ def idea_pdf(conn, idea_id: int) -> bytes | None:
             pdf.ln(1)
         pdf.ln(1)
 
+    consortium = db.loads(i["consortium"], [])
+    if consortium:
+        pdf.heading("Proposed consortium (known partners)")
+        for m in consortium:
+            prow = conn.execute("SELECT * FROM partners WHERE id = ?", (m.get("partner_id"),)).fetchone() if m.get("partner_id") else None
+            label = (prow["name"] + (f" ({prow['short_name']})" if prow["short_name"] else "")) if prow else m.get("name")
+            extra = ", ".join(x for x in ((prow["country"] if prow else None),) if x)
+            pdf.font(10, True)
+            pdf.cell(pdf.get_string_width(pdf.t(label)) + 2, 5, pdf.t(label))
+            pdf.font(10, color=MUTED)
+            pdf.multi_cell(0, 5, pdf.t((f"[{extra}] " if extra else "") + "— " + (m.get("role") or "")),
+                           new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+            pdf.ln(1)
+        pdf.ln(1)
+
     pdf.heading("Objectives")
     pdf.bullets(db.loads(i["objectives"], []), numbered=True)
     pdf.heading("Work packages")
@@ -241,7 +256,10 @@ def idea_pdf(conn, idea_id: int) -> bytes | None:
         pdf.font(8.5, color=MUTED)
         pdf.cell(20, 4.6, pdf.t(f" {g.get('kind') or ''}"))
         pdf.font(10)
-        pdf.multi_cell(0, 4.8, pdf.t(g.get("text")), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
+        text = g.get("text") or ""
+        if g.get("covered_by"):
+            text += f"  → known partner: {g['covered_by']}"
+        pdf.multi_cell(0, 4.8, pdf.t(text), new_x=XPos.LMARGIN, new_y=YPos.NEXT)
         pdf.ln(1.2)
     if i["gaps"]:
         pdf.ln(1)

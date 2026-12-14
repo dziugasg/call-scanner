@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Partners{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Partners</h1>
+  <div class="head-meta">
+    Known organisations and people to build consortia with · used when drafting and scoring
+    <a href="/ideas">project ideas</a>
+    {% if refreshing %}<span class="busy-tag">re-evaluating ideas…</span>
+    {% else %}<form method="post" action="/ideas/refresh-all" class="inline"><button class="btn btn-sm" title="Redraft and re-score all active ideas with the current partner list">Re-evaluate ideas</button></form>{% endif %}
+  </div>
+</div>
+
+<div class="chips">
+  <a href="/partners" class="chip {{ 'active' if not f.type }}">All<span class="n">{{ total }}</span></a>
+  {% for key, label in types.items() %}
+    <a href="/partners?type={{ key }}" class="chip {{ 'active' if f.type == key }}">{{ label }}<span class="n">{{ counts.get(key, 0) }}</span></a>
+  {% endfor %}
+</div>
+
+<table class="sources partners">
+  <thead><tr><th>Partner</th><th>Type</th><th>Country</th><th>Expertise (AI profile from the website)</th><th class="c-num" title="Active project ideas that propose this partner">In ideas</th><th></th></tr></thead>
+  <tbody>
+  {% for p in rows %}
+    <tr class="{{ 'disabled' if not p.enabled }}">
+      <td>
+        <div class="title">{{ p.short_name or p.name }}</div>
+        {% if p.short_name %}<div class="sub">{{ p.name }}</div>{% endif %}
+        {% if p.organisation %}<div class="sub">{{ p.organisation }}</div>{% endif %}
+        {% if p.url %}<a class="sub url" href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url|replace('https://', '')|replace('http://', '')|truncate(42) }}</a>{% endif %}
+      </td>
+      <td><span class="ptype pt-{{ p.partner_type }}">{{ types.get(p.partner_type, p.partner_type) }}</span></td>
+      <td class="nowrap">{{ p.country or '—' }}</td>
+      <td class="expertise">
+        {% if p.id in profiling %}<span class="st st-running">profiling…</span>
+        {% elif p.expertise %}<div class="exp-text" title="{{ p.expertise }}">{{ p.expertise }}</div>
+        {% elif p.profile_error %}<div class="err sub">{{ p.profile_error|truncate(160) }}</div>
+        {% else %}<span class="muted">Not profiled yet</span>{% endif %}
+        {% if p.capabilities %}<div class="tags">{% for c in loads(p.capabilities, []) %}<span class="topic">{{ c }}</span>{% endfor %}</div>{% endif %}
+        {% if p.notes %}<div class="sub"><strong>Notes:</strong> {{ p.notes }}</div>{% endif %}
+      </td>
+      <td class="c-num">{% if used.get(p.id) %}<a href="/ideas">{{ used[p.id] }}</a>{% else %}<span class="muted">0</span>{% endif %}</td>
+      <td class="actions nowrap">
+        {% if p.url %}<form method="post" action="/partners/{{ p.id }}/profile" class="inline"><button class="btn btn-sm btn-ghost" title="Rebuild the expertise profile from the website">Re-profile</button></form>{% endif %}
+        <form method="post" action="/partners/{{ p.id }}/toggle" class="inline"><button class="btn btn-sm btn-ghost" title="Disabled partners are not used in project ideas">{{ 'Disable' if p.enabled else 'Enable' }}</button></form>
+        <details class="edit">
+          <summary class="btn btn-sm btn-ghost">Edit</summary>
+          <form method="post" action="/partners/{{ p.id }}/edit" class="edit-form">
+            <label>Full name <input name="name" value="{{ p.name }}" required></label>
+            <label>Short name <input name="short_name" value="{{ p.short_name or '' }}"></label>
+            <label>Type <select name="partner_type">{% for key, label in types.items() %}<option value="{{ key }}" {{ 'selected' if p.partner_type == key }}>{{ label }}</option>{% endfor %}</select></label>
+            <label>Country <input name="country" value="{{ p.country or '' }}"></label>
+            <label>Link <input name="url" value="{{ p.url or '' }}"></label>
+            <label>Institution (for scientists) <input name="organisation" value="{{ p.organisation or '' }}"></label>
+            <label>Expertise <textarea name="expertise" rows="4">{{ p.expertise or '' }}</textarea></label>
+            <label>Your notes (also used by the AI) <textarea name="notes" rows="2">{{ p.notes or '' }}</textarea></label>
+            <div class="row"><button class="btn btn-primary btn-sm">Save</button>
+              <button class="btn btn-sm btn-danger" formaction="/partners/{{ p.id }}/delete" onclick="return confirm('Delete this partner?')">Delete</button></div>
+          </form>
+        </details>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="muted">No partners yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<section class="card add-source">
+  <h2>Add a partner</h2>
+  <form method="post" action="/partners" class="add-form partner-form">
+    <input name="name" placeholder="Full name" required class="grow">
+    <input name="short_name" placeholder="Short name (optional)">
+    <select name="partner_type">{% for key, label in types.items() %}<option value="{{ key }}">{{ label }}</option>{% endfor %}</select>
+    <input name="country" placeholder="Country">
+    <input name="url" placeholder="Website or profile link" class="grow">
+    <input name="organisation" placeholder="Institution (for scientists)">
+    <input name="notes" placeholder="Notes: past projects, contact, strengths…" class="grow">
+    <button class="btn btn-primary">Add</button>
+  </form>
+  <p class="muted small">After adding, the AI reads the partner's website (free; ResearchGate profiles cost 1 Firecrawl credit) and writes a short expertise
+    profile you can edit. Project ideas then propose consortia from these partners, and the reviewer checks which gaps they cover.
+    Use <strong>Re-evaluate ideas</strong> after changing the list.</p>
+</section>
+{% endblock %}

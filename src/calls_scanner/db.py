@@ -229,6 +229,24 @@ CREATE TABLE IF NOT EXISTS idea_screens (
 );
 
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+
+-- Known partners for building consortia; their AI-made expertise profiles inform project ideas.
+CREATE TABLE IF NOT EXISTS partners (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,                          -- full name
+  short_name TEXT,
+  partner_type TEXT NOT NULL,                  -- university | hospital | company | scientist
+  country TEXT,
+  url TEXT,
+  organisation TEXT,                           -- for individual scientists: their institution
+  expertise TEXT,                              -- AI summary from the website (editable)
+  capabilities TEXT,                           -- JSON list of short capability tags
+  notes TEXT,                                  -- your own notes (used in evaluation too)
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  profiled_at TEXT,
+  profile_error TEXT
+);
 """
 
 DEFAULT_SOURCES = [
@@ -284,6 +302,24 @@ MIGRATIONS = [
     ("project_ideas", "score_ready", "INTEGER"),    # reviewer: readiness - 100 = no gaps to close
     ("project_ideas", "review", "TEXT"),            # JSON {verdict, notes{call,team,ready}, gaps[{text,kind,severity}]}
     ("project_ideas", "evaluated_at", "TEXT"),
+    ("project_ideas", "consortium", "TEXT"),        # JSON [{partner_id, name, role}] from known partners
+]
+
+DEFAULT_PARTNERS = [
+    # (full name, short name, type, country, url, organisation)
+    ("Kaunas University of Technology", "KTU", "university", "Lithuania", "https://ktu.edu/en/", None),
+    ("Lithuanian University of Health Sciences", "LSMU", "university", "Lithuania", "https://lsmu.lt/en/", None),
+    ("Vytautas Magnus University", "VDU", "university", "Lithuania", "https://www.vdu.lt/en/", None),
+    ("Hospital of Lithuanian University of Health Sciences Kauno klinikos", "Kauno klinikos", "hospital", "Lithuania",
+     "https://www.kaunoklinikos.lt/", None),
+    ("Unwind Minds", None, "company", None, "https://unwindminds.com", None),
+    ("Graymatics", None, "company", None, "https://graymatics.com", None),
+    ("Modigence", None, "company", None, "https://modigence.com", None),
+    ("Neubreze", None, "company", None, "https://neubreze.com", None),
+    ("Closed Loop", None, "company", None, "https://closed-loop.biz", None),
+    ("Softeta", None, "company", None, "https://softeta.com/", None),
+    ("IoTTech Bilişim Danışmanlık (VoctoR Health)", "VoctoR Health", "company", "Türkiye", None, None),
+    ("Mara Gkioka", None, "scientist", "Greece", "https://www.researchgate.net/profile/Mara-Gkioka", "CERTH"),
 ]
 
 
@@ -331,6 +367,11 @@ def init_db() -> None:
         for table, column, decl in MIGRATIONS:
             if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        if conn.execute("SELECT COUNT(*) FROM partners").fetchone()[0] == 0:
+            for name, short, ptype, country, url, org in DEFAULT_PARTNERS:
+                conn.execute(
+                    """INSERT INTO partners (name, short_name, partner_type, country, url, organisation, created_at)
+                       VALUES (?,?,?,?,?,?,?)""", (name, short, ptype, country, url, org, now()))
         if conn.execute("SELECT COUNT(*) FROM scientists").fetchone()[0] == 0:
             from .publications import profile_kind
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Calls{% endblock %} · Calls Scanner</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=12">
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=14">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', path='icons/favicon-32x32.png') }}">
   <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', path='icons/favicon-16x16.png') }}">
@@ -20,6 +20,7 @@
     <a href="/" class="{{ 'active' if area == 'calls' }}">Calls</a>
     <a href="/scientists" class="{{ 'active' if area == 'scientists' }}">Scientists</a>
     <a href="/ideas" class="{{ 'active' if area == 'ideas' }}">Project ideas</a>
+    <a href="/partners" class="{{ 'active' if area == 'partners' }}">Partners</a>
   </nav>
   <div class="topbar-right">
     <span id="job-status" class="job-status" hidden></span>

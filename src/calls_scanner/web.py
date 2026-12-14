@@ -743,6 +743,7 @@ def ideas_page(request: Request, view: str = "all", scientist: str = "", sort: s
                                   pub_ids):
                 pubs[p["id"]] = p
         scientists = conn.execute("SELECT id, name FROM scientists ORDER BY name").fetchall()
+        partners = {r["id"]: r for r in conn.execute("SELECT id, name, short_name, partner_type, country FROM partners")}
         last_run = ideas_mod.meta_get(conn, "ideas_last_run")
         n_pubs = conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0]
     f = {"view": view, "scientist": scientist, "sort": sort, "min_fit": min_fit}
@@ -753,9 +754,9 @@ def ideas_page(request: Request, view: str = "all", scientist: str = "", sort: s
                                       if v not in (None, "") and (k, v) not in (("view", "all"), ("sort", "fit"))})
 
     busy = scanner.status()
-    running = any(k == "ideas" for k, _ in ([busy["current"]] if busy["current"] else []) + busy["pending"])
+    running = any(k in ("ideas", "ideas_refresh") for k, _ in ([busy["current"]] if busy["current"] else []) + busy["pending"])
     return render(request, "ideas.html", "ideas", rows=rows, counts=counts, bands=bands, views=IDEA_VIEWS, f=f, link=link,
-                  pubs=pubs, scientists=scientists, last_run=last_run, n_pubs=n_pubs, running=running,
+                  pubs=pubs, scientists=scientists, partners=partners, last_run=last_run, n_pubs=n_pubs, running=running,
                   loads=db.loads)
 
 
@@ -810,6 +811,101 @@ def call_idea(call_id: int):
     return RedirectResponse(f"/calls/{call_id}?msg=Drafting+a+project+idea+in+the+background+-+see+Project+ideas+in+a+minute", 303)
 
 
+# ------------------------------------------------------------------- partners
+
+@app.get("/partners", response_class=HTMLResponse)
+def partners_page(request: Request, type: str = ""):
+    from . import partners as pmod
+
+    with db.session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM partners ORDER BY CASE partner_type WHEN 'university' THEN 1 WHEN 'hospital' THEN 2 "
+            "WHEN 'company' THEN 3 ELSE 4 END, name").fetchall()
+        used = {}
+        for r in conn.execute("SELECT consortium FROM project_ideas WHERE dismissed = 0 AND consortium IS NOT NULL"):
+            for m in db.loads(r["consortium"], []):
+                if m.get("partner_id"):
+                    used[m["partner_id"]] = used.get(m["partner_id"], 0) + 1
+    counts = {}
+    for r in rows:
+        counts[r["partner_type"]] = counts.get(r["partner_type"], 0) + 1
+    shown = [r for r in rows if not type or r["partner_type"] == type]
+    busy = scanner.status()
+    jobs = ([busy["current"]] if busy["current"] else []) + busy["pending"]
+    profiling = {a for k, a in jobs if k == "profile_partner"}
+    refreshing = any(k == "ideas_refresh" for k, _ in jobs)
+    return render(request, "partners.html", "partners", rows=shown, counts=counts, total=len(rows), types=pmod.TYPES,
+                  f={"type": type}, used=used, loads=db.loads, profiling=profiling, refreshing=refreshing)
+
+
+def _partner_form(name, short_name, partner_type, country, url, organisation, notes):
+    from . import partners as pmod
+
+    ptype = partner_type if partner_type in pmod.TYPES else "company"
+    url = url.strip()
+    if url and not url.startswith(("http://", "https://")):
+        url = "https://" + url
+    return (name.strip(), short_name.strip() or None, ptype, country.strip() or None, url or None,
+            organisation.strip() or None, notes.strip() or None)
+
+
+@app.post("/partners")
+def add_partner(name: str = Form(...), short_name: str = Form(""), partner_type: str = Form("company"),
+                country: str = Form(""), url: str = Form(""), organisation: str = Form(""), notes: str = Form("")):
+    vals = _partner_form(name, short_name, partner_type, country, url, organisation, notes)
+    if not vals[0]:
+        return RedirectResponse("/partners?msg=Please+enter+a+name", 303)
+    with db.session() as conn:
+        pid = conn.execute(
+            """INSERT INTO partners (name, short_name, partner_type, country, url, organisation, notes, created_at)
+               VALUES (?,?,?,?,?,?,?,?)""", (*vals, db.now())).lastrowid
+    if vals[4]:
+        scanner.enqueue("profile_partner", pid)
+    return RedirectResponse("/partners?msg=Partner+added" + ("+-+building+its+expertise+profile+in+the+background" if vals[4] else ""), 303)
+
+
+@app.post("/partners/{partner_id}/edit")
+def edit_partner(partner_id: int, name: str = Form(...), short_name: str = Form(""), partner_type: str = Form("company"),
+                 country: str = Form(""), url: str = Form(""), organisation: str = Form(""), notes: str = Form(""),
+                 expertise: str = Form("")):
+    vals = _partner_form(name, short_name, partner_type, country, url, organisation, notes)
+    with db.session() as conn:
+        old = conn.execute("SELECT url FROM partners WHERE id = ?", (partner_id,)).fetchone()
+        conn.execute(
+            """UPDATE partners SET name = ?, short_name = ?, partner_type = ?, country = ?, url = ?, organisation = ?,
+                 notes = ?, expertise = ? WHERE id = ?""", (*vals, expertise.strip() or None, partner_id))
+    if vals[4] and old and old["url"] != vals[4]:
+        scanner.enqueue("profile_partner", partner_id)
+    return RedirectResponse("/partners?msg=Partner+saved", 303)
+
+
+@app.post("/partners/{partner_id}/profile")
+def reprofile_partner(partner_id: int):
+    scanner.enqueue("profile_partner", partner_id)
+    return RedirectResponse("/partners?msg=Rebuilding+the+expertise+profile+in+the+background", 303)
+
+
+@app.post("/partners/{partner_id}/toggle")
+def toggle_partner(partner_id: int):
+    with db.session() as conn:
+        conn.execute("UPDATE partners SET enabled = 1 - enabled WHERE id = ?", (partner_id,))
+    return RedirectResponse("/partners", 303)
+
+
+@app.post("/partners/{partner_id}/delete")
+def delete_partner(partner_id: int):
+    with db.session() as conn:
+        conn.execute("DELETE FROM partners WHERE id = ?", (partner_id,))
+    return RedirectResponse("/partners?msg=Partner+deleted", 303)
+
+
+@app.post("/ideas/refresh-all")
+def ideas_refresh_all():
+    queued = scanner.enqueue("ideas_refresh", None)
+    return RedirectResponse("/ideas?msg=" + ("Re-evaluating+all+ideas+with+the+current+partners+in+the+background"
+                                            if queued else "Already+running"), 303)
+
+
 # ------------------------------------------------------------- notifications
 
 @app.get("/notifications", response_class=HTMLResponse)
@@ -848,6 +944,10 @@ def api_status():
             label = f"Collecting publications of {row['name'] if row else arg}…"
         elif kind == "ideas":
             label = "Drafting project idea…" if arg else "Finding project ideas…"
+        elif kind == "ideas_refresh":
+            label = "Re-evaluating project ideas…"
+        elif kind == "profile_partner":
+            label = "Profiling partner…"
         elif kind == "reassess":
             label = "Reassessing relevance…"
         else:
