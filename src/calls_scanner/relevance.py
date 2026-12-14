@@ -67,6 +67,7 @@ def embed_missing(conn, source_id: int | None = None) -> int:
     if source_id is not None:
         sql += " AND source_id = ?"
         args = (source_id,)
+    conn.commit()  # no write lock while waiting for Gemini
     rows = conn.execute(sql, args).fetchall()
     if not rows:
         return 0

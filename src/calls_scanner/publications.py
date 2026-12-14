@@ -490,6 +490,7 @@ def upsert_publication(conn, scientist_id: int, profile_id: int | None, kind: st
 
 def enrich_openalex(conn, pub_ids: list[int]) -> int:
     """Fill DOI / abstract / exact date / venue / citations from OpenAlex (free) by exact title match."""
+    conn.commit()
     done = 0
     for pid in pub_ids[:ENRICH_PER_SCAN]:
         p = conn.execute("SELECT * FROM publications WHERE id = ?", (pid,)).fetchone()
@@ -517,6 +518,7 @@ def enrich_openalex(conn, pub_ids: list[int]) -> int:
                     conn.execute("UPDATE OR IGNORE publication_links SET publication_id = ? WHERE publication_id = ?",
                                  (other["id"], pid))
                     conn.execute("DELETE FROM publications WHERE id = ?", (pid,))
+                    conn.commit()
                     done += 1
                     continue
                 upd["doi"] = doi
@@ -535,6 +537,7 @@ def enrich_openalex(conn, pub_ids: list[int]) -> int:
                 upd["citations"] = it["citations"]
             done += 1
         conn.execute(f"UPDATE publications SET {', '.join(f'{k} = ?' for k in upd)} WHERE id = ?", [*upd.values(), pid])
+        conn.commit()  # never keep the write lock across the next network request
     return done
 
 
@@ -598,6 +601,7 @@ def tag_publications(conn, limit: int | None = None) -> int:
     """Assign field + topic tags to publications that have none yet. Returns how many were tagged."""
     import json
 
+    conn.commit()
     rows = conn.execute(
         "SELECT id, title, venue, abstract FROM publications WHERE tagged_at IS NULL ORDER BY pub_date DESC"
         + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
@@ -773,6 +777,7 @@ def scan_scientist(scientist_id: int, trigger: str = "manual") -> dict:
         enrich_openalex(conn, todo)
         dedupe(conn)
         link_coauthors(conn)
+        conn.commit()  # tagging calls Gemini: release the write lock first
         tag_publications(conn)
 
         if new_ids:

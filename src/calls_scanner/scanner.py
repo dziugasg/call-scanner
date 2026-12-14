@@ -140,6 +140,7 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
             conn.execute(
                 f"UPDATE calls SET embedding = NULL WHERE id IN ({','.join('?' * len(rescore))})", rescore
             )
+            conn.commit()
             relevance.embed_missing(conn, source["id"])
             relevance.update_similarity(conn, source["id"])
             relevance.score_calls(conn, rescore)

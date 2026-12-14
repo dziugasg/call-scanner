@@ -42,6 +42,7 @@ def pub_embed_text(p) -> str:
 
 
 def embed_publications(conn) -> int:
+    conn.commit()
     rows = conn.execute("SELECT * FROM publications WHERE embedding IS NULL").fetchall()
     if not rows:
         return 0
@@ -376,6 +377,7 @@ WEIGHTS = {"call": 0.4, "team": 0.35, "ready": 0.25}
 
 
 def review_idea(conn, idea_id: int) -> bool:
+    conn.commit()
     i = conn.execute(
         """SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.funding_per_project, c.summary AS call_summary,
              c.description AS call_description, c.eligibility FROM project_ideas i JOIN calls c ON c.id = i.call_id
