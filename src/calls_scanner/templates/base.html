@@ -4,19 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Calls{% endblock %} · Calls Scanner</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=9">
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=10">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%232563eb'/><path d='M4 8.5l2.5 2.5L12 5.5' stroke='white' stroke-width='2' fill='none'/></svg>">
 </head>
-<body>
+{% set area = 'calls' if nav in ('calls', 'deadlines', 'sources', 'settings') else nav %}
+<body class="{{ 'has-subnav' if area == 'calls' }}">
+<div class="site-head">
 <header class="topbar">
   <a class="brand" href="/">Calls Scanner</a>
-  <nav>
-    <a href="/" class="{{ 'active' if nav == 'calls' }}">Calls</a>
-    <a href="/deadlines" class="{{ 'active' if nav == 'deadlines' }}">Deadlines</a>
-    <a href="/sources" class="{{ 'active' if nav == 'sources' }}">Sources</a>
-    <a href="/scientists" class="{{ 'active' if nav == 'scientists' }}">Scientists</a>
-    <a href="/ideas" class="{{ 'active' if nav == 'ideas' }}">Project ideas</a>
-    <a href="/settings" class="{{ 'active' if nav == 'settings' }}">Interests</a>
+  <nav class="areas">
+    <a href="/" class="{{ 'active' if area == 'calls' }}">Calls</a>
+    <a href="/scientists" class="{{ 'active' if area == 'scientists' }}">Scientists</a>
+    <a href="/ideas" class="{{ 'active' if area == 'ideas' }}">Project ideas</a>
   </nav>
   <div class="topbar-right">
     <span id="job-status" class="job-status" hidden></span>
@@ -25,6 +24,15 @@
     </a>
   </div>
 </header>
+{% if area == 'calls' %}
+<nav class="subnav">
+  <a href="/" class="{{ 'active' if nav == 'calls' }}">Calls list</a>
+  <a href="/deadlines" class="{{ 'active' if nav == 'deadlines' }}">Deadlines</a>
+  <a href="/sources" class="{{ 'active' if nav == 'sources' }}">Sources</a>
+  <a href="/settings" class="{{ 'active' if nav == 'settings' }}">Interests</a>
+</nav>
+{% endif %}
+</div>
 <main class="{% block main_class %}{% endblock %}">
   {% if flash %}<div class="flash">{{ flash }}</div>{% endif %}
   {% block content %}{% endblock %}
