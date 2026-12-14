@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Scientists{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Latest publications</h1>
+  <div class="head-meta">
+    {% if last_scan %}last collected {{ last_scan|ago }} · {% endif %}
+    <a href="/scientists/manage">Manage scientists &amp; links</a>
+    <form method="post" action="/scientists/scan-all" class="inline"><button class="btn btn-sm">Scan all now</button></form>
+  </div>
+</div>
+
+<div class="chips">
+  <a href="{{ link(scientist=None, page=None) }}" class="chip {{ 'active' if not f.scientist }}">All scientists</a>
+  {% for s in scientists %}
+    <a href="{{ link(scientist=s.id, page=None) }}" class="chip {{ 'active' if f.scientist == s.id|string }} {{ 'muted' if not s.enabled }}">
+      {{ s.name }}<span class="n">{{ s.n_pubs }}</span>{% if s.n_new %}<span class="badge badge-new">{{ s.n_new }} new</span>{% endif %}
+    </a>
+  {% endfor %}
+</div>
+
+<form class="filters" method="get" action="/scientists">
+  <input type="hidden" name="view" value="{{ f.view }}">
+  <input type="hidden" name="scientist" value="{{ f.scientist }}">
+  <div class="tabs">
+    {% for key, label in views %}
+      <a href="{{ link(view=key, page=None) }}" class="tab {{ 'active' if f.view == key }}">{{ label }}<span class="n">{{ counts[key] }}</span></a>
+    {% endfor %}
+  </div>
+  <div class="filter-row">
+    <input type="search" name="q" value="{{ f.q }}" placeholder="Search title, authors, journal, abstract, DOI…" class="search" autocomplete="off">
+    <select name="year" onchange="this.form.submit()">
+      <option value="">Any year</option>
+      {% for y in years %}<option value="{{ y }}" {{ 'selected' if f.year == y }}>{{ y }}</option>{% endfor %}
+    </select>
+    <select name="sort" onchange="this.form.submit()">
+      {% for key, label in [('date','Sort: publication date'),('found','Sort: recently found'),('cited','Sort: most cited')] %}
+        <option value="{{ key }}" {{ 'selected' if f.sort == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <button class="btn" type="submit">Search</button>
+    {% if f.view == 'new' and total %}
+      <button class="btn btn-ghost" formaction="/scientists/mark-seen" formmethod="post" title="Clear the NEW badge on all publications">Mark all seen</button>
+    {% endif %}
+  </div>
+</form>
+
+<div class="meta-line">
+  {{ total }} publication{{ '' if total == 1 else 's' }}{% if total > rows|length %} · showing {{ offset + 1 }}–{{ offset + rows|length }}{% endif %}
+</div>
+
+{% if rows %}
+<table class="calls pubs">
+  <thead>
+    <tr>
+      <th class="c-star"></th>
+      <th class="c-date">Published</th>
+      <th>Publication</th>
+      <th class="c-who">Tracked authors</th>
+      <th class="c-source">Found on</th>
+      <th class="c-num" title="Citations (Google Scholar / OpenAlex)">Cited</th>
+    </tr>
+  </thead>
+  <tbody>
+  {% for p in rows %}
+    <tr data-id="{{ p.id }}" data-api="/api/publications">
+      <td class="c-star"><button class="star {{ 'on' if p.saved }}" data-action="{{ 'unsave' if p.saved else 'save' }}" title="Save">★</button></td>
+      <td class="c-date nowrap">{{ p.pub_date|pubdate }}</td>
+      <td>
+        <div class="title">
+          {% if not p.seen %}<span class="badge badge-new">NEW</span>{% endif %}
+          {% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.title }}</a>{% else %}{{ p.title }}{% endif %}
+        </div>
+        <div class="sub">
+          {% if p.venue %}<span class="venue">{{ p.venue|truncate(90) }}</span>{% endif %}
+          {% if p.pub_type %}<span class="muted"> · {{ p.pub_type }}</span>{% endif %}
+          {% if p.doi %}<span class="muted"> · doi:{{ p.doi }}</span>{% endif %}
+        </div>
+        {% if p.authors %}<div class="sub authors" title="{{ p.authors }}">{{ p.authors|truncate(170) }}</div>{% endif %}
+        {% if p.abstract %}<details class="abstract"><summary>Abstract</summary><p>{{ p.abstract }}</p></details>{% endif %}
+      </td>
+      <td class="c-who">
+        {% for a in authors_of.get(p.id, []) %}<a class="who" href="{{ link(scientist=a.id, page=None) }}" title="{{ a.name }}">{{ a.name|initials }}</a>{% endfor %}
+      </td>
+      <td class="c-source">
+        {% for l in links_of.get(p.id, []) %}<a class="src" href="{{ l.url }}" target="_blank" rel="noopener">{{ l.label }}</a>{% endfor %}
+      </td>
+      <td class="c-num">{{ p.citations if p.citations else '' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if total > offset + rows|length or page > 1 %}
+<div class="pager">
+  {% if page > 1 %}<a class="btn btn-sm" href="{{ link(page=page - 1) }}">← Newer</a>{% endif %}
+  {% if total > offset + rows|length %}<a class="btn btn-sm" href="{{ link(page=page + 1) }}">Older →</a>{% endif %}
+</div>
+{% endif %}
+{% else %}
+<div class="empty">
+  {% if not scientists %}No scientists yet. <a href="/scientists/manage">Add a scientist</a> with links to their profiles.
+  {% elif f.view == 'new' %}No new publications since you last looked.
+  {% elif f.view == 'saved' %}No saved publications yet. Click ★ on a publication to save it.
+  {% else %}No publications found yet. If scientists were just added, the first scan may still be running.{% endif %}
+</div>
+{% endif %}
+{% endblock %}

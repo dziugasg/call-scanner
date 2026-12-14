@@ -1,7 +1,8 @@
 # Calls Scanner
 
 Monitors funding websites, extracts calls for proposals with AI, ranks them against your research and business
-interests, tracks changes, and shows everything in one dashboard.
+interests, tracks changes, and shows everything in one dashboard. A **Scientists** section collects the latest
+publications of chosen researchers from their profile links.
 
 ## How it works
 
@@ -22,6 +23,24 @@ interests, tracks changes, and shows everything in one dashboard.
 - The EU portal uses no Firecrawl credits.
 - Expect roughly 100–200 credits/month with the defaults. Credits left and credits used are shown on the Sources page.
 
+## Scientists (latest publications)
+
+Each scientist has one or more profile links. Every link is read with the cheapest method that works:
+
+| Link | How it is read | Cost |
+|---|---|---|
+| PubMed search (`pubmed.ncbi.nlm.nih.gov/?term=…`) | NCBI E-utilities API: title, journal, exact date, authors, DOI, abstract | free |
+| ORCID / OpenAlex author page | OpenAlex API | free |
+| Google Scholar profile | Profile page sorted by date, fetched directly; Firecrawl only if Google blocks the request | free (1 credit if blocked) |
+| ResearchGate profile | Firecrawl (ResearchGate blocks direct requests), parsed without AI | 1 credit per scan |
+| Any other publication list | Firecrawl + Gemini extraction | 1 credit per scan |
+
+The newest 50 items per link are read (ResearchGate: the ~100 on the profile page). Publications are merged across links
+and scientists by DOI or normalised title, entries without DOI/abstract are completed from OpenAlex for free, and tracked
+scientists named in an author list are credited even if the paper was found on a colleague's profile. The first scan of
+a link marks only papers from the last ~6 weeks as NEW; later scans mark everything newly found as NEW and raise one
+notification per scientist. Scientists are scanned every 4 days by default (three ResearchGate links ≈ 25 credits/month).
+
 ## Run locally
 
 Requires [uv](https://docs.astral.sh/uv/).
@@ -37,6 +56,7 @@ Other commands:
 uv run calls-scanner scan --all        # scan every enabled source once
 uv run calls-scanner scan --source 3   # scan one source
 uv run calls-scanner reassess          # recompute relevance for all calls
+uv run calls-scanner scan-scientists   # collect publications of all scientists once
 ```
 
 Keep it running in the background on a Mac (starts at login):
@@ -72,7 +92,8 @@ src/calls_scanner/
   ai.py             prompts and schemas: listing / detail extraction, relevance, duplicates
   relevance.py      interests profile, embeddings, scoring, de-duplication
   store.py          matching, change tracking, notifications
-  db.py             SQLite schema and default sources
+  publications.py   Scientists: profile fetchers (PubMed, OpenAlex, Scholar, ResearchGate, web), merging, enrichment
+  db.py             SQLite schema, default sources and scientists
 ```
 
 To support a new kind of source (an RSS feed, another API), add a module in `sources/` with a `scan_listing(conn, source, stats)`

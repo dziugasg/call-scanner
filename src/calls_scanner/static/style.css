@@ -209,3 +209,35 @@ table.runs th { position: static; }
   .topbar { gap: 12px; padding: 0 12px; overflow-x: auto; }
   main { padding: 14px 12px 40px; }
 }
+
+/* ---- scientists ---- */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--panel); color: var(--text); font-weight: 500; font-size: 13px; }
+.chip:hover { border-color: var(--border-strong); text-decoration: none; }
+.chip.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.chip .n { font-size: 11.5px; color: var(--muted); }
+.chip .badge { margin-left: 2px; }
+.pubs .c-date { width: 92px; color: var(--muted); font-size: 12.5px; }
+.pubs .c-who { width: 110px; }
+.pubs .title .badge { margin: 0 6px 0 0; }
+.pubs .authors { overflow: hidden; text-overflow: ellipsis; }
+.who { display: inline-block; min-width: 26px; margin: 0 3px 3px 0; padding: 1px 5px; border-radius: 10px; background: var(--gray-bg);
+  color: var(--text); font-size: 11px; font-weight: 600; text-align: center; }
+.who:hover { background: var(--accent-soft); color: var(--accent); text-decoration: none; }
+details.abstract { margin-top: 4px; font-size: 12.5px; }
+details.abstract summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+details.abstract p { margin: 6px 0 2px; color: #344054; line-height: 1.5; max-width: 900px; white-space: pre-line; }
+ul.links { list-style: none; margin: 6px 0 0; padding: 0; }
+ul.links li { padding: 3px 0; font-size: 12.5px; }
+ul.links li.disabled { opacity: .55; }
+ul.links .url { margin-right: 6px; }
+.kind-tag { display: inline-block; min-width: 58px; margin-right: 6px; padding: 0 6px; border-radius: 4px; background: var(--gray-bg);
+  color: var(--muted); font-size: 11px; font-weight: 600; text-align: center; }
+.btn-xs { padding: 0 6px; font-size: 11.5px; }
+.add-link { display: flex; gap: 6px; margin-top: 6px; max-width: 640px; }
+.add-link input { flex: 1; font-size: 12.5px; padding: 3px 8px; }
+.add-scientist { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.add-scientist .add-form { width: 100%; }
+.add-scientist textarea { width: 100%; max-width: 900px; }
+.notes .kind-new_publication .kind { color: var(--accent); }

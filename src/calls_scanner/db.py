@@ -97,7 +97,7 @@ CREATE INDEX IF NOT EXISTS ix_changes_call ON call_changes(call_id);
 CREATE TABLE IF NOT EXISTS notifications (
   id INTEGER PRIMARY KEY,
   created_at TEXT NOT NULL,
-  kind TEXT NOT NULL,                          -- new_relevant | change | scan_error
+  kind TEXT NOT NULL,                          -- new_relevant | change | scan_error | new_publication
   call_id INTEGER REFERENCES calls(id) ON DELETE CASCADE,
   source_id INTEGER REFERENCES sources(id) ON DELETE CASCADE,
   message TEXT NOT NULL,
@@ -128,6 +128,72 @@ CREATE TABLE IF NOT EXISTS preferences (
   embedding BLOB,
   updated_at TEXT
 );
+
+-- Scientists: people whose latest publications are tracked from one or more profile links.
+CREATE TABLE IF NOT EXISTS scientists (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  affiliation TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  scan_interval_hours INTEGER NOT NULL DEFAULT 96,
+  created_at TEXT NOT NULL,
+  last_scan_at TEXT,
+  last_success_at TEXT,
+  status TEXT NOT NULL DEFAULT 'never',        -- never | queued | running | ok | error
+  last_error TEXT
+);
+
+CREATE TABLE IF NOT EXISTS scientist_profiles (
+  id INTEGER PRIMARY KEY,
+  scientist_id INTEGER NOT NULL REFERENCES scientists(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  kind TEXT NOT NULL,                          -- pubmed | scholar | researchgate | openalex | orcid | web
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  last_scan_at TEXT,
+  last_success_at TEXT,
+  status TEXT NOT NULL DEFAULT 'never',
+  last_error TEXT,
+  last_found INTEGER,
+  UNIQUE (scientist_id, url)
+);
+
+CREATE TABLE IF NOT EXISTS publications (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  title_key TEXT NOT NULL,
+  doi TEXT,
+  pub_date TEXT,                               -- YYYY, YYYY-MM or YYYY-MM-DD (as precise as known)
+  venue TEXT,
+  authors TEXT,
+  abstract TEXT,
+  pub_type TEXT,
+  url TEXT,                                    -- best link (DOI > PubMed > other)
+  citations INTEGER,
+  openalex_id TEXT,
+  enriched_at TEXT,
+  first_seen_at TEXT NOT NULL,
+  updated_at TEXT,
+  seen INTEGER NOT NULL DEFAULT 0,
+  saved INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_pub_title ON publications(title_key);
+CREATE INDEX IF NOT EXISTS ix_pub_doi ON publications(doi);
+CREATE INDEX IF NOT EXISTS ix_pub_date ON publications(pub_date);
+
+-- Where each publication was found (one row per profile), which also says which tracked scientists authored it.
+CREATE TABLE IF NOT EXISTS publication_links (
+  id INTEGER PRIMARY KEY,
+  publication_id INTEGER NOT NULL REFERENCES publications(id) ON DELETE CASCADE,
+  scientist_id INTEGER NOT NULL REFERENCES scientists(id) ON DELETE CASCADE,
+  profile_id INTEGER REFERENCES scientist_profiles(id) ON DELETE CASCADE,
+  kind TEXT,
+  url TEXT,
+  external_id TEXT,
+  first_seen_at TEXT NOT NULL,
+  UNIQUE (publication_id, profile_id)
+);
+CREATE INDEX IF NOT EXISTS ix_publinks_sci ON publication_links(scientist_id);
 """
 
 DEFAULT_SOURCES = [
@@ -150,6 +216,30 @@ DEFAULT_SOURCES = [
         "web",
         3,
     ),
+]
+
+
+DEFAULT_SCIENTISTS = [
+    ("Rytis Maskeliūnas", "Kaunas University of Technology", [
+        "https://www.researchgate.net/profile/Rytis-Maskeliunas",
+        "https://scholar.google.com/citations?user=mW0KGGQAAAAJ&hl=en",
+        "https://pubmed.ncbi.nlm.nih.gov/?term=Maskeli%C5%ABnas+R&cauthor_id=40977343",
+    ]),
+    ("Robertas Damaševičius", "Kaunas University of Technology", [
+        "https://www.researchgate.net/profile/Robertas-Damasevicius-3",
+        "https://scholar.google.com/citations?user=N9ZrcVIAAAAJ&hl=en",
+        "https://pubmed.ncbi.nlm.nih.gov/?term=Dama%C5%A1evi%C4%8Dius+R",
+    ]),
+    ("Egidijus Kazanavičius", "Kaunas University of Technology", [
+        "https://www.researchgate.net/profile/Egidijus-Kazanavicius",
+    ]),
+]
+
+# Columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them to existing databases).
+MIGRATIONS = [
+    ("notifications", "scientist_id", "INTEGER REFERENCES scientists(id) ON DELETE CASCADE"),
+    ("notifications", "publication_id", "INTEGER REFERENCES publications(id) ON DELETE CASCADE"),
+    ("scan_runs", "profile_id", "INTEGER REFERENCES scientist_profiles(id) ON DELETE CASCADE"),
 ]
 
 
@@ -194,6 +284,22 @@ def init_db() -> None:
                     "INSERT INTO sources (name, url, kind, max_pages, scan_interval_hours, created_at) VALUES (?,?,?,?,?,?)",
                     (name, url, kind, max_pages, config.DEFAULT_SCAN_INTERVAL_HOURS, now()),
                 )
+        for table, column, decl in MIGRATIONS:
+            if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        if conn.execute("SELECT COUNT(*) FROM scientists").fetchone()[0] == 0:
+            from .publications import profile_kind
+
+            for name, affiliation, urls in DEFAULT_SCIENTISTS:
+                sid = conn.execute(
+                    "INSERT INTO scientists (name, affiliation, scan_interval_hours, created_at) VALUES (?,?,?,?)",
+                    (name, affiliation, config.DEFAULT_SCAN_INTERVAL_HOURS, now()),
+                ).lastrowid
+                for url in urls:
+                    conn.execute(
+                        "INSERT INTO scientist_profiles (scientist_id, url, kind, created_at) VALUES (?,?,?,?)",
+                        (sid, url, profile_kind(url), now()),
+                    )
 
 
 # --- embeddings are stored as float32 blobs (vectors are L2-normalised) ---

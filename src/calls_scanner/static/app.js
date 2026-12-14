@@ -16,7 +16,7 @@
     const action = btn.dataset.action;
     btn.disabled = true;
     try {
-      const res = await post(`/api/calls/${id}/${action}`);
+      const res = await post(`${holder.dataset.api || "/api/calls"}/${id}/${action}`);
       if (action === "save" || action === "unsave") {
         const on = action === "save";
         btn.dataset.action = on ? "unsave" : "save";

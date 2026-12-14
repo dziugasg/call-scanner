@@ -227,9 +227,10 @@ def enqueue(kind: str, arg=None, trigger: str = "manual") -> bool:
         if key in [(k, a) for k, a, _ in _pending] or _current["job"] == key:
             return False
         _pending.append((kind, arg, trigger))
-    if kind == "scan":
+    if kind in ("scan", "scan_scientist"):
+        table = "sources" if kind == "scan" else "scientists"
         conn = connect()
-        conn.execute("UPDATE sources SET status = 'queued' WHERE id = ? AND status != 'running'", (arg,))
+        conn.execute(f"UPDATE {table} SET status = 'queued' WHERE id = ? AND status != 'running'", (arg,))
         conn.commit()
         conn.close()
     _jobs.put((kind, arg, trigger))
@@ -255,6 +256,10 @@ def _worker() -> None:
                 reassess_all()
             elif kind == "refresh_call":
                 refresh_call(arg)
+            elif kind == "scan_scientist":
+                from .publications import scan_scientist
+
+                scan_scientist(arg, trigger)
         except Exception:  # noqa: BLE001
             log.exception("Job %s(%s) crashed", kind, arg)
         finally:
@@ -262,12 +267,13 @@ def _worker() -> None:
                 _current.update(job=None, since=None)
 
 
-def due_sources() -> list[int]:
+def due_sources(table: str = "sources") -> list[int]:
+    """Ids of enabled sources (or scientists) whose scan interval has passed."""
     conn = connect()
     try:
         out = []
         t = datetime.now(timezone.utc)
-        for s in conn.execute("SELECT * FROM sources WHERE enabled = 1").fetchall():
+        for s in conn.execute(f"SELECT * FROM {table} WHERE enabled = 1").fetchall():
             if s["status"] in ("running", "queued"):
                 continue
             if not s["last_scan_at"]:
@@ -291,6 +297,8 @@ def _scheduler() -> None:
                 last_housekeeping = today()
             for sid in due_sources():
                 enqueue("scan", sid, trigger="schedule")
+            for sid in due_sources("scientists"):
+                enqueue("scan_scientist", sid, trigger="schedule")
         except Exception:  # noqa: BLE001
             log.exception("Scheduler tick failed")
         time.sleep(config.SCHEDULER_TICK_MINUTES * 60)
@@ -306,6 +314,11 @@ def start_background(scheduler: bool = True) -> None:
         """UPDATE sources SET status = CASE WHEN last_scan_at IS NULL THEN 'never'
              WHEN last_error IS NOT NULL THEN 'error' ELSE 'ok' END WHERE status IN ('running', 'queued')"""
     )
+    for table in ("scientists", "scientist_profiles"):
+        conn.execute(
+            f"""UPDATE {table} SET status = CASE WHEN last_scan_at IS NULL THEN 'never'
+                 WHEN last_error IS NOT NULL THEN 'error' ELSE 'ok' END WHERE status IN ('running', 'queued')"""
+        )
     conn.execute("UPDATE scan_runs SET status = 'interrupted', finished_at = ? WHERE status = 'running'", (now(),))
     conn.commit()
     conn.close()

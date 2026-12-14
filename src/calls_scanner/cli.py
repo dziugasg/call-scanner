@@ -17,6 +17,8 @@ def main() -> None:
     scan.add_argument("--source", type=int, action="append", help="Source id (repeatable). Default: all due sources")
     scan.add_argument("--all", action="store_true", help="Scan all enabled sources, due or not")
     sub.add_parser("reassess", help="Recompute relevance for all calls")
+    sci = sub.add_parser("scan-scientists", help="Collect the latest publications of tracked scientists once")
+    sci.add_argument("--id", type=int, action="append", help="Scientist id (repeatable). Default: all enabled")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -41,6 +43,13 @@ def main() -> None:
                   f"details={stats.details} scored={stats.scored} merged={stats.merged} credits={stats.credits}")
     elif args.cmd == "reassess":
         scanner.reassess_all()
+    elif args.cmd == "scan-scientists":
+        from .publications import scan_scientist
+
+        with db.session() as conn:
+            ids = args.id or [r["id"] for r in conn.execute("SELECT id FROM scientists WHERE enabled = 1 ORDER BY id")]
+        for sid in ids:
+            print(f"scientist {sid}: {scan_scientist(sid, trigger='cli')}")
 
 
 if __name__ == "__main__":

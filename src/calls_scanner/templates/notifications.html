@@ -9,13 +9,15 @@
 <ul class="notes">
   {% for n in items %}
   <li class="{{ 'unread' if not n.read }} kind-{{ n.kind }}">
-    <span class="kind">{{ {'new_relevant': 'New', 'change': 'Changed', 'scan_error': 'Error'}.get(n.kind, n.kind) }}</span>
-    <span class="msg">{% if n.call_id %}<a href="/calls/{{ n.call_id }}">{{ n.message }}</a>{% elif n.source_id %}<a href="/sources">{{ n.message }}</a>{% else %}{{ n.message }}{% endif %}</span>
+    <span class="kind">{{ {'new_relevant': 'New', 'change': 'Changed', 'scan_error': 'Error', 'new_publication': 'Paper'}.get(n.kind, n.kind) }}</span>
+    <span class="msg">{% if n.call_id %}<a href="/calls/{{ n.call_id }}">{{ n.message }}</a>{% elif n.source_id %}<a href="/sources">{{ n.message }}</a>
+      {% elif n.kind == 'new_publication' and n.scientist_id %}<a href="/scientists?scientist={{ n.scientist_id }}&view=new">{{ n.message }}</a>
+      {% elif n.scientist_id %}<a href="/scientists/manage">{{ n.message }}</a>{% else %}{{ n.message }}{% endif %}</span>
     <span class="when muted">{{ n.created_at|ago }}</span>
   </li>
   {% endfor %}
 </ul>
 {% else %}
-<div class="empty">No notifications yet. You'll be notified about newly found relevant calls, changes to saved calls and scan errors.</div>
+<div class="empty">No notifications yet. You'll be notified about newly found relevant calls, changes to saved calls, new publications of tracked scientists and scan errors.</div>
 {% endif %}
 {% endblock %}

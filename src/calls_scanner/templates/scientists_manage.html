@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Manage scientists{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Scientists</h1>
+  <div class="head-meta">
+    Firecrawl credits used by publication scans in last 30 days: <strong>{{ month_credits }}</strong> ·
+    <a href="/scientists">← Latest publications</a>
+    <form method="post" action="/scientists/scan-all" class="inline"><button class="btn btn-sm">Scan all now</button></form>
+  </div>
+</div>
+
+<table class="sources">
+  <thead><tr><th>Scientist &amp; profile links</th><th>Monitoring</th><th>Last scan</th><th class="c-num">Publications</th><th></th></tr></thead>
+  <tbody>
+  {% for s in scientists %}
+    <tr class="{{ 'disabled' if not s.enabled }}">
+      <td>
+        <div class="title"><a href="/scientists?scientist={{ s.id }}">{{ s.name }}</a></div>
+        <div class="sub">{% if s.affiliation %}{{ s.affiliation }} · {% endif %}every {{ s.scan_interval_hours }} h</div>
+        <ul class="links">
+          {% for p in profiles.get(s.id, []) %}
+          <li class="{{ 'disabled' if not p.enabled }}">
+            <span class="kind-tag" title="{{ kinds.get(p.kind, ('', ''))[1] }}">{{ kinds.get(p.kind, (p.kind,))[0] }}</span>
+            <a class="url" href="{{ p.url }}" target="_blank" rel="noopener">{{ p.url|truncate(70) }}</a>
+            <span class="muted small">{{ kinds.get(p.kind, ('', ''))[1] }}
+              {% if p.last_success_at %} · {{ p.last_found }} read, {{ p.n_pubs }} kept{% endif %}</span>
+            {% if p.status == 'error' %}<div class="err sub">{{ p.last_error|truncate(200) }}</div>{% endif %}
+            <form method="post" action="/scientists/links/{{ p.id }}/toggle" class="inline"><button class="btn btn-xs btn-ghost">{{ 'Pause' if p.enabled else 'Resume' }}</button></form>
+            <form method="post" action="/scientists/links/{{ p.id }}/delete" class="inline"><button class="btn btn-xs btn-ghost" onclick="return confirm('Remove this link? Publications found only through it are removed too.')">Remove</button></form>
+          </li>
+          {% endfor %}
+        </ul>
+        <form method="post" action="/scientists/{{ s.id }}/links" class="add-link">
+          <input name="url" type="url" placeholder="Add a profile link (PubMed search, Google Scholar, ResearchGate, ORCID, OpenAlex…)" required>
+          <button class="btn btn-sm">Add link</button>
+        </form>
+      </td>
+      <td>
+        {% if not s.enabled %}<span class="st st-closed">disabled</span>
+        {% else %}<span class="st st-{{ {'ok':'open','error':'error','running':'running','queued':'running','never':'unknown'}.get(s.status, 'unknown') }}">{{ s.status }}</span>{% endif %}
+      </td>
+      <td class="nowrap">{{ s.last_scan_at|ago }}</td>
+      <td class="c-num"><a href="/scientists?scientist={{ s.id }}">{{ s.n_pubs }}</a></td>
+      <td class="actions nowrap">
+        <form method="post" action="/scientists/{{ s.id }}/scan" class="inline"><button class="btn btn-sm" {{ 'disabled' if s.status in ('running','queued') }}>Scan now</button></form>
+        <form method="post" action="/scientists/{{ s.id }}/toggle" class="inline"><button class="btn btn-sm btn-ghost">{{ 'Disable' if s.enabled else 'Enable' }}</button></form>
+        <details class="edit">
+          <summary class="btn btn-sm btn-ghost">Edit</summary>
+          <form method="post" action="/scientists/{{ s.id }}/edit" class="edit-form">
+            <label>Name <input name="name" value="{{ s.name }}" required></label>
+            <label>Affiliation <input name="affiliation" value="{{ s.affiliation or '' }}"></label>
+            <label>Scan every (hours) <input name="interval" type="number" min="1" value="{{ s.scan_interval_hours }}"></label>
+            <div class="row"><button class="btn btn-primary btn-sm">Save</button>
+              <button class="btn btn-sm btn-danger" formaction="/scientists/{{ s.id }}/delete" onclick="return confirm('Delete this scientist and publications found only for them?')">Delete</button></div>
+          </form>
+        </details>
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">No scientists yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<section class="card add-source">
+  <h2>Add a scientist</h2>
+  <form method="post" action="/scientists" class="add-scientist">
+    <div class="add-form">
+      <input name="name" placeholder="Full name" required class="grow">
+      <input name="affiliation" placeholder="Affiliation (optional)" class="grow">
+      <label class="small">every <input name="interval" type="number" min="1" value="{{ default_interval }}" class="num"> h</label>
+    </div>
+    <textarea name="links" rows="3" placeholder="Profile links, one per line"></textarea>
+    <button class="btn btn-primary">Add &amp; scan</button>
+  </form>
+  <p class="muted small">Cheapest links first: <strong>PubMed</strong> searches, <strong>ORCID</strong> and <strong>OpenAlex</strong> author pages use free APIs;
+    <strong>Google Scholar</strong> profiles are read directly for free (Firecrawl is used only if Google blocks the request);
+    <strong>ResearchGate</strong> and other pages cost 1 Firecrawl credit per scan. Found publications are merged across links and scientists
+    and completed (DOI, abstract, exact date) from OpenAlex for free.</p>
+</section>
+
+<section class="card">
+  <h2>Recent publication scans</h2>
+  <table class="runs">
+    <thead><tr><th>Started</th><th>Scientist</th><th>Link</th><th>Trigger</th><th>Result</th><th class="c-num">Read</th><th class="c-num">New</th><th class="c-num">Credits</th></tr></thead>
+    <tbody>
+    {% for r in runs %}
+      <tr><td class="nowrap">{{ r.started_at|dt }}</td><td>{{ r.name }}</td><td>{{ kinds.get(r.kind, (r.kind,))[0] }}</td><td class="muted">{{ r.trigger }}</td>
+        <td>{% if r.status == 'error' %}<span class="err" title="{{ r.error }}">error</span>{% else %}{{ r.status }}{% endif %}</td>
+        <td class="c-num">{{ r.found if r.found is not none else '' }}</td><td class="c-num">{{ r.new_count if r.new_count is not none else '' }}</td>
+        <td class="c-num">{{ r.credits if r.credits is not none else '' }}</td></tr>
+    {% else %}<tr><td colspan="8" class="muted">No scans yet.</td></tr>{% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from . import config, db, relevance, scanner, store
+from . import config, db, publications, relevance, scanner, store
 from .clients import firecrawl_credits
 
 log = logging.getLogger(__name__)
@@ -148,7 +148,24 @@ def _nl(text) -> Markup:
     return Markup("".join(f"<p>{p}</p>" for p in paras))
 
 
+def _pubdate(value) -> str:
+    v = str(value or "")
+    try:
+        if len(v) >= 10:
+            return date.fromisoformat(v[:10]).strftime("%-d %b %Y")
+        if len(v) == 7:
+            return date.fromisoformat(v + "-01").strftime("%b %Y")
+    except ValueError:
+        pass
+    return v
+
+
+def _initials(name: str) -> str:
+    return "".join(w[0] for w in (name or "").split()[:3]).upper()
+
+
 templates.env.filters.update(
+    pubdate=_pubdate, initials=_initials,
     d=_d, dt=_dt, ago=_ago, days_left=_days_left, urgency=_urgency, money=_money,
     score_pill=_score_pill, status=_status, nl=_nl,
 )
@@ -460,6 +477,208 @@ def save_settings(keywords: str = Form(""), research_areas: str = Form(""), desc
     return RedirectResponse("/settings?msg=Saved", 303)
 
 
+# ----------------------------------------------------------------- scientists
+
+PUB_VIEWS = [("latest", "Latest"), ("new", "New"), ("saved", "Saved")]
+PUB_SORTS = {
+    "date": "p.pub_date IS NULL, p.pub_date DESC, p.first_seen_at DESC, p.id DESC",
+    "found": "p.first_seen_at DESC, p.pub_date DESC, p.id DESC",
+    "cited": "COALESCE(p.citations, 0) DESC, p.pub_date DESC",
+}
+
+
+@app.get("/scientists", response_class=HTMLResponse)
+def scientists_page(request: Request, scientist: str = "", view: str = "latest", q: str = "", year: str = "",
+                    sort: str = "date", page: int = 1):
+    view = view if view in dict(PUB_VIEWS) else "latest"
+    sort = sort if sort in PUB_SORTS else "date"
+    page = max(1, page)
+    with db.session() as conn:
+        scientists = conn.execute(
+            """SELECT s.*, (SELECT COUNT(DISTINCT l.publication_id) FROM publication_links l WHERE l.scientist_id = s.id) AS n_pubs,
+                 (SELECT COUNT(DISTINCT l.publication_id) FROM publication_links l JOIN publications p ON p.id = l.publication_id
+                  WHERE l.scientist_id = s.id AND p.seen = 0) AS n_new
+               FROM scientists s ORDER BY s.name"""
+        ).fetchall()
+        base, args = [], []
+        if scientist.isdigit():
+            base.append("p.id IN (SELECT publication_id FROM publication_links WHERE scientist_id = ?)")
+            args.append(int(scientist))
+        if q.strip():
+            like = f"%{q.strip()}%"
+            base.append("(p.title LIKE ? OR p.authors LIKE ? OR p.venue LIKE ? OR p.abstract LIKE ? OR p.doi LIKE ?)")
+            args += [like] * 5
+        if year.isdigit():
+            base.append("substr(p.pub_date, 1, 4) = ?")
+            args.append(year)
+        view_where = {"latest": "1=1", "new": "p.seen = 0", "saved": "p.saved = 1"}
+        counts = {k: conn.execute(f"SELECT COUNT(*) FROM publications p WHERE {' AND '.join([view_where[k], *base])}",
+                                  args).fetchone()[0] for k, _ in PUB_VIEWS}
+        where = " AND ".join([view_where[view], *base])
+        offset = (page - 1) * PAGE_SIZE
+        rows = conn.execute(f"SELECT p.* FROM publications p WHERE {where} ORDER BY {PUB_SORTS[sort]} LIMIT ? OFFSET ?",
+                            [*args, PAGE_SIZE, offset]).fetchall()
+        authors_of: dict[int, list] = {}
+        links_of: dict[int, list] = {}
+        if rows:
+            ids = [r["id"] for r in rows]
+            marks = ",".join("?" * len(ids))
+            for r in conn.execute(
+                f"""SELECT DISTINCT l.publication_id, s.id, s.name FROM publication_links l JOIN scientists s ON s.id = l.scientist_id
+                    WHERE l.publication_id IN ({marks}) ORDER BY s.name""", ids):
+                authors_of.setdefault(r["publication_id"], []).append({"id": r["id"], "name": r["name"]})
+            for r in conn.execute(
+                f"""SELECT publication_id, kind, MIN(url) AS url FROM publication_links
+                    WHERE publication_id IN ({marks}) AND url IS NOT NULL GROUP BY publication_id, kind ORDER BY kind""", ids):
+                links_of.setdefault(r["publication_id"], []).append(
+                    {"url": r["url"], "label": publications.KIND_LABELS.get(r["kind"], (r["kind"],))[0]})
+        years = [r[0] for r in conn.execute(
+            "SELECT DISTINCT substr(pub_date, 1, 4) FROM publications WHERE pub_date IS NOT NULL ORDER BY 1 DESC LIMIT 15")]
+        last_scan = conn.execute("SELECT MAX(last_success_at) FROM scientists").fetchone()[0]
+    total = counts[view]
+    f = {"scientist": scientist, "view": view, "q": q, "year": year, "sort": sort}
+
+    def link(**overrides):
+        params = {**f, "page": page, **overrides}
+        return "/scientists?" + urlencode({k: v for k, v in params.items()
+                                           if v not in (None, "") and (k, v) not in (("page", 1), ("view", "latest"),
+                                                                                    ("sort", "date"))})
+
+    return render(request, "scientists.html", "scientists", rows=rows, scientists=scientists, counts=counts,
+                  views=PUB_VIEWS, f=f, link=link, total=total, offset=offset, page=page, authors_of=authors_of,
+                  links_of=links_of, years=years, last_scan=last_scan)
+
+
+@app.post("/scientists/mark-seen")
+def publications_mark_seen(request: Request):
+    with db.session() as conn:
+        conn.execute("UPDATE publications SET seen = 1 WHERE seen = 0")
+    return RedirectResponse(request.headers.get("referer") or "/scientists", status_code=303)
+
+
+@app.post("/api/publications/{pub_id}/{action}")
+def publication_action(pub_id: int, action: str):
+    sql = {"save": "saved = 1, seen = 1", "unsave": "saved = 0", "seen": "seen = 1"}.get(action)
+    if not sql:
+        return JSONResponse({"error": "unknown action"}, 400)
+    with db.session() as conn:
+        conn.execute(f"UPDATE publications SET {sql} WHERE id = ?", (pub_id,))
+    return {"ok": True}
+
+
+@app.get("/scientists/manage", response_class=HTMLResponse)
+def scientists_manage(request: Request):
+    with db.session() as conn:
+        scientists = conn.execute(
+            """SELECT s.*, (SELECT COUNT(DISTINCT publication_id) FROM publication_links WHERE scientist_id = s.id) AS n_pubs
+               FROM scientists s ORDER BY s.name""").fetchall()
+        profiles: dict[int, list] = {}
+        for p in conn.execute(
+            """SELECT sp.*, (SELECT COUNT(*) FROM publication_links l WHERE l.profile_id = sp.id) AS n_pubs
+               FROM scientist_profiles sp ORDER BY sp.id"""):
+            profiles.setdefault(p["scientist_id"], []).append(p)
+        runs = conn.execute(
+            """SELECT r.*, s.name, sp.kind FROM scan_runs r JOIN scientist_profiles sp ON sp.id = r.profile_id
+               JOIN scientists s ON s.id = sp.scientist_id ORDER BY r.id DESC LIMIT 30""").fetchall()
+        month_credits = conn.execute(
+            "SELECT COALESCE(SUM(credits), 0) FROM scan_runs WHERE profile_id IS NOT NULL AND started_at >= ?",
+            (_since(30),)).fetchone()[0]
+    return render(request, "scientists_manage.html", "scientists", scientists=scientists, profiles=profiles, runs=runs,
+                  month_credits=month_credits, kinds=publications.KIND_LABELS,
+                  default_interval=config.DEFAULT_SCAN_INTERVAL_HOURS)
+
+
+def _add_links(conn, scientist_id: int, text: str) -> int:
+    added = 0
+    for url in re.split(r"[\s,]+", text or ""):
+        url = url.strip()
+        if _valid_url(url):
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO scientist_profiles (scientist_id, url, kind, created_at) VALUES (?,?,?,?)",
+                (scientist_id, url, publications.profile_kind(url), db.now()))
+            added += cur.rowcount
+    return added
+
+
+@app.post("/scientists")
+def add_scientist(name: str = Form(...), affiliation: str = Form(""), links: str = Form(""),
+                  interval: int = Form(96)):
+    if not name.strip():
+        return RedirectResponse("/scientists/manage?msg=Please+enter+a+name", 303)
+    with db.session() as conn:
+        sid = conn.execute(
+            "INSERT INTO scientists (name, affiliation, scan_interval_hours, created_at) VALUES (?,?,?,?)",
+            (name.strip(), affiliation.strip() or None, max(1, interval), db.now())).lastrowid
+        n = _add_links(conn, sid, links)
+    if n:
+        scanner.enqueue("scan_scientist", sid)
+    return RedirectResponse(f"/scientists/manage?msg=Scientist+added+with+{n}+link(s)" + ("+-+first+scan+queued" if n else ""), 303)
+
+
+@app.post("/scientists/{scientist_id}/edit")
+def edit_scientist(scientist_id: int, name: str = Form(...), affiliation: str = Form(""), interval: int = Form(96)):
+    with db.session() as conn:
+        conn.execute("UPDATE scientists SET name = ?, affiliation = ?, scan_interval_hours = ? WHERE id = ?",
+                     (name.strip(), affiliation.strip() or None, max(1, interval), scientist_id))
+    return RedirectResponse("/scientists/manage?msg=Saved", 303)
+
+
+@app.post("/scientists/{scientist_id}/links")
+def add_scientist_link(scientist_id: int, url: str = Form(...)):
+    with db.session() as conn:
+        n = _add_links(conn, scientist_id, url)
+    if not n:
+        return RedirectResponse("/scientists/manage?msg=Not+a+valid+new+link", 303)
+    scanner.enqueue("scan_scientist", scientist_id)
+    return RedirectResponse("/scientists/manage?msg=Link+added+-+scan+queued", 303)
+
+
+@app.post("/scientists/links/{profile_id}/delete")
+def delete_scientist_link(profile_id: int):
+    with db.session() as conn:
+        conn.execute("DELETE FROM scientist_profiles WHERE id = ?", (profile_id,))
+        conn.execute("DELETE FROM publications WHERE id NOT IN (SELECT publication_id FROM publication_links)")
+    return RedirectResponse("/scientists/manage?msg=Link+removed", 303)
+
+
+@app.post("/scientists/links/{profile_id}/toggle")
+def toggle_scientist_link(profile_id: int):
+    with db.session() as conn:
+        conn.execute("UPDATE scientist_profiles SET enabled = 1 - enabled WHERE id = ?", (profile_id,))
+    return RedirectResponse("/scientists/manage", 303)
+
+
+@app.post("/scientists/{scientist_id}/toggle")
+def toggle_scientist(scientist_id: int):
+    with db.session() as conn:
+        conn.execute("UPDATE scientists SET enabled = 1 - enabled WHERE id = ?", (scientist_id,))
+    return RedirectResponse("/scientists/manage", 303)
+
+
+@app.post("/scientists/{scientist_id}/delete")
+def delete_scientist(scientist_id: int):
+    with db.session() as conn:
+        conn.execute("DELETE FROM scientists WHERE id = ?", (scientist_id,))
+        conn.execute("DELETE FROM publications WHERE id NOT IN (SELECT publication_id FROM publication_links)")
+    return RedirectResponse("/scientists/manage?msg=Scientist+deleted", 303)
+
+
+@app.post("/scientists/{scientist_id}/scan")
+def scan_scientist_now(scientist_id: int):
+    scanner.enqueue("scan_scientist", scientist_id)
+    return RedirectResponse("/scientists/manage?msg=Scan+queued", 303)
+
+
+@app.post("/scientists/scan-all")
+def scan_all_scientists(request: Request):
+    with db.session() as conn:
+        ids = [r["id"] for r in conn.execute("SELECT id FROM scientists WHERE enabled = 1 ORDER BY id")]
+    for sid in ids:
+        scanner.enqueue("scan_scientist", sid)
+    back = request.headers.get("referer") or "/scientists/manage"
+    return RedirectResponse(back.split("?")[0] + "?msg=Scans+queued", 303)
+
+
 # ------------------------------------------------------------- notifications
 
 @app.get("/notifications", response_class=HTMLResponse)
@@ -492,6 +711,10 @@ def api_status():
             with db.session() as conn:
                 row = conn.execute("SELECT name FROM sources WHERE id = ?", (arg,)).fetchone()
             label = f"Scanning {row['name'] if row else arg}…"
+        elif kind == "scan_scientist":
+            with db.session() as conn:
+                row = conn.execute("SELECT name FROM scientists WHERE id = ?", (arg,)).fetchone()
+            label = f"Collecting publications of {row['name'] if row else arg}…"
         elif kind == "reassess":
             label = "Reassessing relevance…"
         else:
