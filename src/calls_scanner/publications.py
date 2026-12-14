@@ -64,8 +64,9 @@ def profile_kind(url: str) -> str:
 # ------------------------------------------------------------------ helpers
 
 def title_key(title: str) -> str:
-    """Normalised title for matching ("Alzheimer’s" and "Alzheimer's" give the same key)."""
-    return _title_key(re.sub(r"[’‘'`´]", "", title or ""))
+    """Normalised title for matching ("Alzheimer’s" = "Alzheimer's", "Mixture‐of‐Experts" = "Mixture-of-Experts")."""
+    t = re.sub(r"[’‘'`´]", "", title or "")
+    return _title_key(re.sub(r"[\u2010-\u2015\u2212]", " ", t))  # unicode hyphens/dashes count as separators
 
 
 def _clean(text) -> str:
