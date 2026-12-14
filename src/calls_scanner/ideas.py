@@ -33,6 +33,7 @@ SCREEN_MIN = 60             # minimum screening score to draft an idea
 MAX_NEW_IDEAS = 12          # drafted per run
 RESCREEN_DAYS = 30
 TOP_PUBS = 10               # publications given to the model per idea
+WEB_EXTRA = 80              # national-website calls screened in addition to the best semantic matches
 
 
 # ------------------------------------------------------------------ helpers
@@ -504,6 +505,10 @@ def generate(call_id: int | None = None, trigger: str = "manual") -> dict:
         screened = {r["call_id"]: r for r in conn.execute("SELECT * FROM idea_screens WHERE screened_at >= ?", (recent,))}
         fresh = [m for m in matches if m["call"]["id"] not in have and m["call"]["id"] not in screened]
         to_screen = fresh[:SEMANTIC_CANDIDATES]
+        # Calls from national websites are often in Lithuanian and score lower on the (English) semantic match,
+        # so they would never reach screening; there are few of them, so screen every one.
+        picked = {m["call"]["id"] for m in to_screen}
+        to_screen += [m for m in fresh if m["call"]["source_kind"] == "web" and m["call"]["id"] not in picked][:WEB_EXTRA]
         pub_titles = {r["id"]: r["title"] for r in conn.execute("SELECT id, title FROM publications")}
         results = screen(conn, to_screen, portfolio, pub_titles) if to_screen else {}
         stats["screened"] = len(results)
