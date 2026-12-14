@@ -240,6 +240,9 @@ MIGRATIONS = [
     ("notifications", "scientist_id", "INTEGER REFERENCES scientists(id) ON DELETE CASCADE"),
     ("notifications", "publication_id", "INTEGER REFERENCES publications(id) ON DELETE CASCADE"),
     ("scan_runs", "profile_id", "INTEGER REFERENCES scientist_profiles(id) ON DELETE CASCADE"),
+    ("publications", "field", "TEXT"),       # broad research field (AI-assigned, fixed list)
+    ("publications", "topics", "TEXT"),      # JSON list of 2-3 specific topic tags
+    ("publications", "tagged_at", "TEXT"),
 ]
 
 

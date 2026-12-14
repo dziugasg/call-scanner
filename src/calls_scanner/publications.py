@@ -538,6 +538,97 @@ def enrich_openalex(conn, pub_ids: list[int]) -> int:
     return done
 
 
+# ------------------------------------------------------------- AI tagging
+
+FIELDS = [
+    "AI & Machine Learning",
+    "Computer Vision & Imaging",
+    "Medical & Health Informatics",
+    "Neuroscience & Brain–Computer Interfaces",
+    "Speech, Audio & Language",
+    "IoT, Sensors & Embedded Systems",
+    "Robotics & Autonomous Systems",
+    "Cybersecurity & Privacy",
+    "Energy & Power Systems",
+    "Environment, Forestry & Agriculture",
+    "Software & Data Engineering",
+    "Education & Human–Computer Interaction",
+    "Supply Chains, Operations & Economics",
+    "Networks & Telecommunications",
+    "Other",
+]
+
+TAG_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "items": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "id": {"type": "INTEGER"},
+                    "field": {"type": "STRING", "enum": FIELDS},
+                    "topics": {"type": "ARRAY", "items": {"type": "STRING"}},
+                },
+                "required": ["id", "field", "topics"],
+            },
+        }
+    },
+    "required": ["items"],
+}
+
+TAG_PROMPT = """Classify each scientific publication below.
+
+- field: the ONE broad research field it mainly contributes to, chosen from the allowed list. Judge by the application
+  domain when the paper applies a method to a domain (e.g. deep learning for Alzheimer's detection -> Medical & Health
+  Informatics; a new generic optimisation algorithm -> AI & Machine Learning).
+- topics: 2-3 short, specific topic tags in English (1-3 words each, Title Case, acronyms as usual: "EEG", "LiDAR"),
+  naming the application and/or the key method, e.g. "Alzheimer's Disease", "Federated Learning", "Wildfire Detection".
+  Reuse tags from this list of tags already in use when they fit, so that the same topic gets the same tag:
+  {existing}
+
+PUBLICATIONS:
+{items}
+"""
+
+TAG_BATCH = 25
+
+
+def tag_publications(conn, limit: int | None = None) -> int:
+    """Assign field + topic tags to publications that have none yet. Returns how many were tagged."""
+    import json
+
+    rows = conn.execute(
+        "SELECT id, title, venue, abstract FROM publications WHERE tagged_at IS NULL ORDER BY pub_date DESC"
+        + (f" LIMIT {int(limit)}" if limit else "")).fetchall()
+    done = 0
+    for i in range(0, len(rows), TAG_BATCH):
+        batch = rows[i:i + TAG_BATCH]
+        counts: dict[str, int] = {}
+        for (t,) in conn.execute("SELECT topics FROM publications WHERE topics IS NOT NULL"):
+            for tag in json.loads(t):
+                counts[tag] = counts.get(tag, 0) + 1
+        existing = ", ".join(sorted(counts, key=lambda k: -counts[k])[:150]) or "(none yet)"
+        text = "\n\n".join(
+            f"[id={r['id']}] {r['title']}\nVenue: {r['venue'] or '-'}\n{(r['abstract'] or '')[:700]}" for r in batch)
+        try:
+            result = gemini_json(TAG_PROMPT.format(existing=existing, items=text), TAG_SCHEMA)
+        except ApiError as e:
+            log.warning("Tagging failed: %s", e)
+            break
+        ids = {r["id"] for r in batch}
+        for it in result.get("items", []):
+            if it.get("id") not in ids:
+                continue
+            topics = [re.sub(r"\s+", " ", t).strip()[:40] for t in it.get("topics", []) if t and t.strip()][:3]
+            conn.execute("UPDATE publications SET field = ?, topics = ?, tagged_at = ? WHERE id = ?",
+                         (it.get("field") if it.get("field") in FIELDS else "Other", json.dumps(topics, ensure_ascii=False),
+                          db.now(), it["id"]))
+            done += 1
+        conn.commit()
+    return done
+
+
 def _recent(pub_date) -> bool:
     try:
         return int(str(pub_date)[:4]) >= date.today().year - 1
@@ -682,6 +773,7 @@ def scan_scientist(scientist_id: int, trigger: str = "manual") -> dict:
         enrich_openalex(conn, todo)
         dedupe(conn)
         link_coauthors(conn)
+        tag_publications(conn)
 
         if new_ids:
             first = conn.execute("SELECT title FROM publications WHERE id = ?", (new_ids[0],)).fetchone()

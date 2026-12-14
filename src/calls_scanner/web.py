@@ -1,6 +1,7 @@
 """Dashboard web app (FastAPI + server-rendered Jinja templates)."""
 
 import base64
+import json
 import logging
 import re
 import secrets
@@ -165,7 +166,7 @@ def _initials(name: str) -> str:
 
 
 templates.env.filters.update(
-    pubdate=_pubdate, initials=_initials,
+    pubdate=_pubdate, initials=_initials, fromjson=lambda v: json.loads(v) if v else [],
     d=_d, dt=_dt, ago=_ago, days_left=_days_left, urgency=_urgency, money=_money,
     score_pill=_score_pill, status=_status, nl=_nl,
 )
@@ -489,7 +490,7 @@ PUB_SORTS = {
 
 @app.get("/scientists", response_class=HTMLResponse)
 def scientists_page(request: Request, scientist: str = "", view: str = "latest", q: str = "", year: str = "",
-                    sort: str = "date", page: int = 1):
+                    field: str = "", tag: str = "", sort: str = "date", page: int = 1):
     view = view if view in dict(PUB_VIEWS) else "latest"
     sort = sort if sort in PUB_SORTS else "date"
     page = max(1, page)
@@ -511,6 +512,12 @@ def scientists_page(request: Request, scientist: str = "", view: str = "latest",
         if year.isdigit():
             base.append("substr(p.pub_date, 1, 4) = ?")
             args.append(year)
+        if field:
+            base.append("p.field = ?")
+            args.append(field)
+        if tag:
+            base.append("EXISTS (SELECT 1 FROM json_each(p.topics) WHERE json_each.value = ?)")
+            args.append(tag)
         view_where = {"latest": "1=1", "new": "p.seen = 0", "saved": "p.saved = 1"}
         counts = {k: conn.execute(f"SELECT COUNT(*) FROM publications p WHERE {' AND '.join([view_where[k], *base])}",
                                   args).fetchone()[0] for k, _ in PUB_VIEWS}
@@ -535,8 +542,10 @@ def scientists_page(request: Request, scientist: str = "", view: str = "latest",
         years = [r[0] for r in conn.execute(
             "SELECT DISTINCT substr(pub_date, 1, 4) FROM publications WHERE pub_date IS NOT NULL ORDER BY 1 DESC LIMIT 15")]
         last_scan = conn.execute("SELECT MAX(last_success_at) FROM scientists").fetchone()[0]
+        fields = conn.execute(
+            "SELECT field, COUNT(*) AS n FROM publications WHERE field IS NOT NULL GROUP BY field ORDER BY n DESC").fetchall()
     total = counts[view]
-    f = {"scientist": scientist, "view": view, "q": q, "year": year, "sort": sort}
+    f = {"scientist": scientist, "view": view, "q": q, "year": year, "field": field, "tag": tag, "sort": sort}
 
     def link(**overrides):
         params = {**f, "page": page, **overrides}
@@ -546,7 +555,14 @@ def scientists_page(request: Request, scientist: str = "", view: str = "latest",
 
     return render(request, "scientists.html", "scientists", rows=rows, scientists=scientists, counts=counts,
                   views=PUB_VIEWS, f=f, link=link, total=total, offset=offset, page=page, authors_of=authors_of,
-                  links_of=links_of, years=years, last_scan=last_scan)
+                  links_of=links_of, years=years, last_scan=last_scan, fields=fields, field_class=_field_class)
+
+
+def _field_class(field: str | None) -> str:
+    """Stable colour slot (0-7) per research field."""
+    if not field or field not in publications.FIELDS:
+        return "f-other"
+    return f"f{publications.FIELDS.index(field)}"
 
 
 @app.post("/scientists/mark-seen")

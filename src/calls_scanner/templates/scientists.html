@@ -22,6 +22,7 @@
 <form class="filters" method="get" action="/scientists">
   <input type="hidden" name="view" value="{{ f.view }}">
   <input type="hidden" name="scientist" value="{{ f.scientist }}">
+  {% if f.tag %}<input type="hidden" name="tag" value="{{ f.tag }}">{% endif %}
   <div class="tabs">
     {% for key, label in views %}
       <a href="{{ link(view=key, page=None) }}" class="tab {{ 'active' if f.view == key }}">{{ label }}<span class="n">{{ counts[key] }}</span></a>
@@ -32,6 +33,10 @@
     <select name="year" onchange="this.form.submit()">
       <option value="">Any year</option>
       {% for y in years %}<option value="{{ y }}" {{ 'selected' if f.year == y }}>{{ y }}</option>{% endfor %}
+    </select>
+    <select name="field" onchange="this.form.submit()">
+      <option value="">All fields</option>
+      {% for fl in fields %}<option value="{{ fl.field }}" {{ 'selected' if f.field == fl.field }}>{{ fl.field }} ({{ fl.n }})</option>{% endfor %}
     </select>
     <select name="sort" onchange="this.form.submit()">
       {% for key, label in [('date','Sort: publication date'),('found','Sort: recently found'),('cited','Sort: most cited')] %}
@@ -47,6 +52,7 @@
 
 <div class="meta-line">
   {{ total }} publication{{ '' if total == 1 else 's' }}{% if total > rows|length %} · showing {{ offset + 1 }}–{{ offset + rows|length }}{% endif %}
+  {% if f.tag %} · topic <span class="topic active">{{ f.tag }}</span> <a href="{{ link(tag=None, page=None) }}">✕ clear</a>{% endif %}
 </div>
 
 {% if rows %}
@@ -77,6 +83,10 @@
           {% if p.doi %}<span class="muted"> · doi:{{ p.doi }}</span>{% endif %}
         </div>
         {% if p.authors %}<div class="sub authors" title="{{ p.authors }}">{{ p.authors|truncate(170) }}</div>{% endif %}
+        {% if p.field or p.topics %}<div class="tags">
+          {% if p.field %}<a class="field-tag {{ field_class(p.field) }}" href="{{ link(field=p.field, page=None) }}" title="Show all in this field">{{ p.field }}</a>{% endif %}
+          {% for t in p.topics|fromjson %}<a class="topic {{ 'active' if f.tag == t }}" href="{{ link(tag=t, page=None) }}" title="Show all with this topic">{{ t }}</a>{% endfor %}
+        </div>{% endif %}
         {% if p.abstract %}<details class="abstract"><summary>Abstract</summary><p>{{ p.abstract }}</p></details>{% endif %}
       </td>
       <td class="c-who">
