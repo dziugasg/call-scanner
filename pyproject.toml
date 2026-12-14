@@ -11,6 +11,7 @@ dependencies = [
     "fastapi>=0.166.0",
     "httpx>=0.29.0",
     "jinja2>=3.1.6",
+    "numpy>=2.5.5",
     "python-dotenv>=1.2.4",
     "python-multipart>=0.0.34",
     "uvicorn[standard]>=0.56.0",

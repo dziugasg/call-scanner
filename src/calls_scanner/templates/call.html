@@ -31,6 +31,13 @@
     <div><label>Listed on</label>{% for s in sources %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src">{{ s.name }} ↗</a>{% endfor %}</div>
   </div>
 
+  {% if idea %}
+  <div class="banner idea-banner"><span><strong>Project idea:</strong> <a href="/ideas#idea-{{ idea.id }}">{{ idea.title }}</a> · fit {{ idea.fit_score }}</span></div>
+  {% elif has_pubs %}
+  <div class="banner idea-banner"><span>Draft a grant idea for this call from the tracked scientists' publications.</span>
+    <form method="post" action="/calls/{{ c.id }}/idea" class="inline"><button class="btn btn-sm">Draft project idea</button></form></div>
+  {% endif %}
+
   <section class="card relevance">
     <h2>Relevance</h2>
     {% if c.relevance_score is not none %}

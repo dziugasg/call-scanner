@@ -194,6 +194,41 @@ CREATE TABLE IF NOT EXISTS publication_links (
   UNIQUE (publication_id, profile_id)
 );
 CREATE INDEX IF NOT EXISTS ix_publinks_sci ON publication_links(scientist_id);
+
+-- Project ideas: AI-drafted grant ideas linking an open call to the tracked scientists' publications.
+CREATE TABLE IF NOT EXISTS project_ideas (
+  id INTEGER PRIMARY KEY,
+  call_id INTEGER NOT NULL UNIQUE REFERENCES calls(id) ON DELETE CASCADE,
+  fit_score INTEGER,
+  fit_reason TEXT,
+  title TEXT,
+  acronym TEXT,
+  summary TEXT,
+  objectives TEXT,                             -- JSON list
+  work_packages TEXT,                          -- JSON list
+  impact TEXT,
+  call_alignment TEXT,
+  team TEXT,                                   -- JSON [{scientist_id, name, role}]
+  publication_ids TEXT,                        -- JSON list of supporting publications
+  gaps TEXT,                                   -- missing expertise / partners / eligibility notes
+  match_score REAL,                            -- semantic match between call and publications
+  created_at TEXT NOT NULL,
+  updated_at TEXT,
+  seen INTEGER NOT NULL DEFAULT 0,
+  saved INTEGER NOT NULL DEFAULT 0,
+  dismissed INTEGER NOT NULL DEFAULT 0
+);
+
+-- Calls already screened for ideas (so the same weak matches are not re-assessed every run).
+CREATE TABLE IF NOT EXISTS idea_screens (
+  call_id INTEGER PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
+  match_score REAL,
+  screen_score INTEGER,
+  screen_reason TEXT,
+  screened_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
 DEFAULT_SOURCES = [
@@ -243,6 +278,7 @@ MIGRATIONS = [
     ("publications", "field", "TEXT"),       # broad research field (AI-assigned, fixed list)
     ("publications", "topics", "TEXT"),      # JSON list of 2-3 specific topic tags
     ("publications", "tagged_at", "TEXT"),
+    ("publications", "embedding", "BLOB"),
 ]
 
 

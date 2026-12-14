@@ -322,9 +322,11 @@ def call_page(request: Request, call_id: int):
             "SELECT * FROM call_changes WHERE call_id = ? ORDER BY changed_at DESC, id DESC", (call_id,)
         ).fetchall()
         has_profile = relevance.has_profile(relevance.get_prefs(conn))
+        idea = conn.execute("SELECT id, title, fit_score FROM project_ideas WHERE call_id = ?", (call_id,)).fetchone()
+        has_pubs = bool(conn.execute("SELECT 1 FROM publications LIMIT 1").fetchone())
     return render(
         request, "call.html", "calls", c=c, sources=sources, changes=changes, docs=db.loads(c["documents"], []),
-        extra=db.loads(c["extra"], {}), labels=store.FIELD_LABELS, has_profile=has_profile,
+        extra=db.loads(c["extra"], {}), labels=store.FIELD_LABELS, has_profile=has_profile, idea=idea, has_pubs=has_pubs,
     )
 
 
@@ -695,6 +697,101 @@ def scan_all_scientists(request: Request):
     return RedirectResponse(back.split("?")[0] + "?msg=Scans+queued", 303)
 
 
+# --------------------------------------------------------------- project ideas
+
+IDEA_VIEWS = [("all", "All"), ("new", "New"), ("saved", "Saved"), ("dismissed", "Dismissed")]
+IDEA_SORTS = {
+    "fit": "i.fit_score DESC, i.match_score DESC",
+    "deadline": "c.deadline IS NULL, c.deadline, i.fit_score DESC",
+    "newest": "COALESCE(i.updated_at, i.created_at) DESC",
+}
+
+
+@app.get("/ideas", response_class=HTMLResponse)
+def ideas_page(request: Request, view: str = "all", scientist: str = "", sort: str = "fit", min_fit: str = ""):
+    from . import ideas as ideas_mod
+
+    view = view if view in dict(IDEA_VIEWS) else "all"
+    sort = sort if sort in IDEA_SORTS else "fit"
+    today_s = date.today().isoformat()
+    with db.session() as conn:
+        base = ["(c.deadline IS NULL OR c.deadline >= ?)"]
+        args: list = [today_s]
+        if scientist.isdigit():
+            base.append("EXISTS (SELECT 1 FROM json_each(i.team) WHERE json_extract(json_each.value, '$.scientist_id') = ?)")
+            args.append(int(scientist))
+        if min_fit.isdigit():
+            base.append("i.fit_score >= ?")
+            args.append(int(min_fit))
+        view_where = {"all": "i.dismissed = 0", "new": "i.dismissed = 0 AND i.seen = 0", "saved": "i.saved = 1",
+                      "dismissed": "i.dismissed = 1"}
+        frm = "FROM project_ideas i JOIN calls c ON c.id = i.call_id JOIN sources s ON s.id = c.source_id"
+        counts = {k: conn.execute(f"SELECT COUNT(*) {frm} WHERE {' AND '.join([w, *base])}", args).fetchone()[0]
+                  for k, w in view_where.items()}
+        rows = conn.execute(
+            f"""SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.status AS call_status, c.budget_text,
+                  c.funding_per_project, c.url AS call_url, s.name AS source_name {frm}
+                WHERE {' AND '.join([view_where[view], *base])} ORDER BY {IDEA_SORTS[sort]}""", args).fetchall()
+        pub_ids = sorted({pid for r in rows for pid in db.loads(r["publication_ids"], [])})
+        pubs = {}
+        if pub_ids:
+            for p in conn.execute(f"SELECT id, title, url, pub_date, venue FROM publications WHERE id IN ({','.join('?' * len(pub_ids))})",
+                                  pub_ids):
+                pubs[p["id"]] = p
+        scientists = conn.execute("SELECT id, name FROM scientists ORDER BY name").fetchall()
+        last_run = ideas_mod.meta_get(conn, "ideas_last_run")
+        n_pubs = conn.execute("SELECT COUNT(*) FROM publications").fetchone()[0]
+    f = {"view": view, "scientist": scientist, "sort": sort, "min_fit": min_fit}
+
+    def link(**overrides):
+        params = {**f, **overrides}
+        return "/ideas?" + urlencode({k: v for k, v in params.items()
+                                      if v not in (None, "") and (k, v) not in (("view", "all"), ("sort", "fit"))})
+
+    busy = scanner.status()
+    running = any(k == "ideas" for k, _ in ([busy["current"]] if busy["current"] else []) + busy["pending"])
+    return render(request, "ideas.html", "ideas", rows=rows, counts=counts, views=IDEA_VIEWS, f=f, link=link,
+                  pubs=pubs, scientists=scientists, last_run=last_run, n_pubs=n_pubs, running=running,
+                  loads=db.loads)
+
+
+@app.post("/ideas/generate")
+def ideas_generate():
+    queued = scanner.enqueue("ideas", None)
+    return RedirectResponse("/ideas?msg=" + ("Looking+for+new+project+ideas+in+the+background+-+this+takes+a+few+minutes"
+                                            if queued else "Already+running"), 303)
+
+
+@app.post("/ideas/mark-seen")
+def ideas_mark_seen(request: Request):
+    with db.session() as conn:
+        conn.execute("UPDATE project_ideas SET seen = 1 WHERE seen = 0")
+    return RedirectResponse(request.headers.get("referer") or "/ideas", 303)
+
+
+@app.post("/api/ideas/{idea_id}/{action}")
+def idea_action(idea_id: int, action: str):
+    if action == "refresh":
+        with db.session() as conn:
+            row = conn.execute("SELECT call_id FROM project_ideas WHERE id = ?", (idea_id,)).fetchone()
+        if not row:
+            return JSONResponse({"error": "not found"}, 404)
+        return {"queued": scanner.enqueue("ideas", row["call_id"])}
+    sql = {"save": "saved = 1, seen = 1", "unsave": "saved = 0", "dismiss": "dismissed = 1, seen = 1",
+           "restore": "dismissed = 0", "seen": "seen = 1"}.get(action)
+    if not sql:
+        return JSONResponse({"error": "unknown action"}, 400)
+    with db.session() as conn:
+        conn.execute(f"UPDATE project_ideas SET {sql} WHERE id = ?", (idea_id,))
+    return {"ok": True}
+
+
+@app.post("/calls/{call_id}/idea")
+def call_idea(call_id: int):
+    scanner.enqueue("ideas", call_id)
+    return RedirectResponse(f"/calls/{call_id}?msg=Drafting+a+project+idea+in+the+background+-+see+Project+ideas+in+a+minute", 303)
+
+
 # ------------------------------------------------------------- notifications
 
 @app.get("/notifications", response_class=HTMLResponse)
@@ -731,6 +828,8 @@ def api_status():
             with db.session() as conn:
                 row = conn.execute("SELECT name FROM scientists WHERE id = ?", (arg,)).fetchone()
             label = f"Collecting publications of {row['name'] if row else arg}…"
+        elif kind == "ideas":
+            label = "Drafting project idea…" if arg else "Finding project ideas…"
         elif kind == "reassess":
             label = "Reassessing relevance…"
         else:

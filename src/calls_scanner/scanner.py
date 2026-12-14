@@ -260,6 +260,10 @@ def _worker() -> None:
                 from .publications import scan_scientist
 
                 scan_scientist(arg, trigger)
+            elif kind == "ideas":
+                from . import ideas
+
+                ideas.generate(arg, trigger)
         except Exception:  # noqa: BLE001
             log.exception("Job %s(%s) crashed", kind, arg)
         finally:
@@ -288,6 +292,21 @@ def due_sources(table: str = "sources") -> list[int]:
         conn.close()
 
 
+IDEAS_INTERVAL = timedelta(days=7)
+
+
+def ideas_due() -> bool:
+    """Weekly search for new project ideas, once publications exist."""
+    conn = connect()
+    try:
+        if not conn.execute("SELECT 1 FROM publications LIMIT 1").fetchone():
+            return False
+        row = conn.execute("SELECT value FROM meta WHERE key = 'ideas_last_run'").fetchone()
+        return not row or datetime.now(timezone.utc) - datetime.fromisoformat(row["value"]) >= IDEAS_INTERVAL
+    finally:
+        conn.close()
+
+
 def _scheduler() -> None:
     last_housekeeping = None
     while True:
@@ -299,6 +318,8 @@ def _scheduler() -> None:
                 enqueue("scan", sid, trigger="schedule")
             for sid in due_sources("scientists"):
                 enqueue("scan_scientist", sid, trigger="schedule")
+            if ideas_due():
+                enqueue("ideas", None, trigger="schedule")
         except Exception:  # noqa: BLE001
             log.exception("Scheduler tick failed")
         time.sleep(config.SCHEDULER_TICK_MINUTES * 60)

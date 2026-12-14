@@ -43,6 +43,21 @@ consistent; both are clickable filters. The first scan of
 a link marks only papers from the last ~6 weeks as NEW; later scans mark everything newly found as NEW and raise one
 notification per scientist. Scientists are scanned every 4 days by default (three ResearchGate links ≈ 25 credits/month).
 
+## Project ideas
+
+Links open calls with the tracked scientists' publications and drafts grant ideas (weekly, or on demand with
+**Find new ideas**; uses Gemini only, no Firecrawl credits):
+
+1. Calls and publications are embedded; every open call with at least 3 weeks left gets a semantic match score
+   (mean similarity of its 5 closest publications).
+2. Gemini screens the 60 best new matches against a short profile of each scientist (fields, frequent topics,
+   latest papers), also judging type of action and eligibility. Screening results are cached for 30 days.
+3. For the best-rated calls (score ≥ 60, up to 12 per run) Gemini drafts an idea: fit score and reason, title,
+   summary, objectives, work packages, impact, fit with the call, team roles, supporting publications and gaps
+   (partners or expertise to find). EU topics get their full description from the portal first (free).
+
+Ideas can be saved, dismissed or regenerated; a call's page also offers **Draft project idea** for any single call.
+
 ## Run locally
 
 Requires [uv](https://docs.astral.sh/uv/).
@@ -94,6 +109,7 @@ src/calls_scanner/
   ai.py             prompts and schemas: listing / detail extraction, relevance, duplicates
   relevance.py      interests profile, embeddings, scoring, de-duplication
   store.py          matching, change tracking, notifications
+  ideas.py          Project ideas: call-publication matching, screening and idea drafting
   publications.py   Scientists: profile fetchers (PubMed, OpenAlex, Scholar, ResearchGate, web), merging, enrichment
   db.py             SQLite schema, default sources and scientists
 ```

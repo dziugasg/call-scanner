@@ -23,7 +23,7 @@
         btn.classList.toggle("on", on);
         if (btn.classList.contains("star-btn")) btn.textContent = on ? "★ Saved" : "☆ Save";
       } else if (action === "dismiss" || action === "restore") {
-        if (holder.tagName === "TR") {
+        if (holder.tagName === "TR" || holder.classList.contains("removable")) {
           holder.style.transition = "opacity .2s";
           holder.style.opacity = "0";
           setTimeout(() => holder.remove(), 200);

@@ -1,0 +1,115 @@
+{% extends "base.html" %}
+{% block title %}Project ideas{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Project ideas</h1>
+  <div class="head-meta">
+    {% if last_run %}last search {{ last_run|ago }} · {% endif %}
+    {% if running %}<span class="st st-running">searching…</span>
+    {% else %}<form method="post" action="/ideas/generate" class="inline"><button class="btn btn-sm btn-primary" {{ 'disabled' if not n_pubs }}>Find new ideas</button></form>{% endif %}
+  </div>
+</div>
+<p class="muted small intro">Gemini compares every open call (with at least 3 weeks left) with the {{ n_pubs }} publications of the tracked scientists,
+  rates the closest matches and drafts a grant idea for the best ones, grounded in the team's own papers. Runs weekly; uses no Firecrawl credits.</p>
+
+<form class="filters" method="get" action="/ideas">
+  <input type="hidden" name="view" value="{{ f.view }}">
+  <div class="tabs">
+    {% for key, label in views %}
+      <a href="{{ link(view=key) }}" class="tab {{ 'active' if f.view == key }}">{{ label }}<span class="n">{{ counts[key] }}</span></a>
+    {% endfor %}
+  </div>
+  <div class="filter-row">
+    <select name="scientist" onchange="this.form.submit()">
+      <option value="">Any team member</option>
+      {% for s in scientists %}<option value="{{ s.id }}" {{ 'selected' if f.scientist == s.id|string }}>{{ s.name }}</option>{% endfor %}
+    </select>
+    <select name="min_fit" onchange="this.form.submit()">
+      {% for key, label in [('','Any fit'),('60','Fit ≥ 60'),('70','Fit ≥ 70'),('80','Fit ≥ 80')] %}
+        <option value="{{ key }}" {{ 'selected' if f.min_fit == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="sort" onchange="this.form.submit()">
+      {% for key, label in [('fit','Sort: best fit'),('deadline','Sort: deadline'),('newest','Sort: newest')] %}
+        <option value="{{ key }}" {{ 'selected' if f.sort == key }}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    {% if f.view == 'new' and rows %}
+      <button class="btn btn-ghost" formaction="/ideas/mark-seen" formmethod="post">Mark all seen</button>
+    {% endif %}
+  </div>
+</form>
+
+{% for i in rows %}
+<article class="idea card {{ 'removable' if f.view != 'dismissed' }}" id="idea-{{ i.id }}" data-id="{{ i.id }}" data-api="/api/ideas">
+  <div class="idea-head">
+    {{ i.fit_score|score_pill(None, True) }}
+    <div class="idea-title">
+      <h2>{% if not i.seen %}<span class="badge badge-new">NEW</span> {% endif %}{{ i.title }}{% if i.acronym %} <span class="muted">({{ i.acronym }})</span>{% endif %}</h2>
+      <div class="sub">
+        for <a href="/calls/{{ i.call_id }}">{{ i.call_title|truncate(140) }}</a>
+        {% if i.programme %} · {{ i.programme }}{% endif %}
+        · {{ i.source_name }}
+      </div>
+      <div class="sub">
+        Deadline <strong class="{{ i.deadline|urgency }}">{{ i.deadline|d or 'open' }}</strong>{% if i.deadline %} ({{ i.deadline|days_left }}){% endif %}
+        {% if i.funding_per_project %} · {{ i.funding_per_project }}{% elif i.budget_text %} · budget {{ i.budget_text }}{% endif %}
+      </div>
+    </div>
+    <div class="idea-actions">
+      <button class="star {{ 'on' if i.saved }}" data-action="{{ 'unsave' if i.saved else 'save' }}" title="Save">★</button>
+      {% if i.dismissed %}<button class="icon" data-action="restore" title="Restore">↺</button>
+      {% else %}<button class="icon" data-action="dismiss" title="Dismiss">✕</button>{% endif %}
+    </div>
+  </div>
+
+  <p class="fit-reason">{{ i.fit_reason }}</p>
+  <p>{{ i.summary }}</p>
+
+  <div class="team">
+    {% for t in loads(i.team, []) %}
+      <span class="member">{% if t.scientist_id %}<a href="/scientists?scientist={{ t.scientist_id }}">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}<span class="muted"> — {{ t.role }}</span></span>
+    {% endfor %}
+  </div>
+
+  <details class="idea-more">
+    <summary>Full idea: objectives, work plan, impact, supporting papers</summary>
+    <div class="idea-grid">
+      <div>
+        <h3>Objectives</h3>
+        <ol>{% for o in loads(i.objectives, []) %}<li>{{ o }}</li>{% endfor %}</ol>
+        <h3>Work packages</h3>
+        <ul>{% for w in loads(i.work_packages, []) %}<li>{{ w }}</li>{% endfor %}</ul>
+      </div>
+      <div>
+        <h3>Fit with the call</h3>
+        <p>{{ i.call_alignment }}</p>
+        <h3>Expected impact</h3>
+        <p>{{ i.impact }}</p>
+        <h3>Gaps &amp; partners to find</h3>
+        <p>{{ i.gaps }}</p>
+      </div>
+    </div>
+    <h3>Supporting publications</h3>
+    <ul class="support">
+      {% for pid in loads(i.publication_ids, []) %}{% set p = pubs.get(pid) %}{% if p %}
+        <li>{% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.title }}</a>{% else %}{{ p.title }}{% endif %}
+          <span class="muted">· {{ p.pub_date|pubdate }}{% if p.venue %} · {{ p.venue|truncate(60) }}{% endif %}</span></li>
+      {% endif %}{% endfor %}
+    </ul>
+    <div class="idea-foot muted small">
+      Drafted {{ (i.updated_at or i.created_at)|ago }} · semantic match {{ '%.2f'|format(i.match_score or 0) }}
+      <button class="link-btn" data-action="refresh">Regenerate idea</button>
+    </div>
+  </details>
+</article>
+{% else %}
+<div class="empty">
+  {% if not n_pubs %}No publications yet. Add scientists on the <a href="/scientists/manage">Scientists</a> page first.
+  {% elif running %}Looking for ideas… this takes a few minutes. Reload the page later.
+  {% elif f.view == 'saved' %}No saved ideas yet.
+  {% elif f.view == 'dismissed' %}No dismissed ideas.
+  {% else %}No ideas yet. Click <strong>Find new ideas</strong> to match open calls with the team's publications.{% endif %}
+</div>
+{% endfor %}
+{% endblock %}
