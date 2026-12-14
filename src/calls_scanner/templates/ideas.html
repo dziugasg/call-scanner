@@ -1,5 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Project ideas{% endblock %}
+
+{% macro band(v) %}{{ 'none' if v is none else ('good' if v >= 75 else ('ok' if v >= 55 else 'weak')) }}{% endmacro %}
+{% macro meter(label, value, note, hint) %}
+  <div class="meter m-{{ band(value) }}" title="{{ hint }}">
+    <div class="meter-head"><span>{{ label }}</span><strong>{{ value if value is not none else '–' }}</strong></div>
+    <div class="bar"><i style="width: {{ value or 0 }}%"></i></div>
+    {% if note %}<div class="meter-note">{{ note }}</div>{% endif %}
+  </div>
+{% endmacro %}
+
 {% block content %}
 <div class="page-head">
   <h1>Project ideas</h1>
@@ -9,8 +19,18 @@
     {% else %}<form method="post" action="/ideas/generate" class="inline"><button class="btn btn-sm btn-primary" {{ 'disabled' if not n_pubs }}>Find new ideas</button></form>{% endif %}
   </div>
 </div>
-<p class="muted small intro">Gemini compares every open call (with at least 3 weeks left) with the {{ n_pubs }} publications of the tracked scientists,
-  rates the closest matches and drafts a grant idea for the best ones, grounded in the team's own papers. Runs weekly; uses no Firecrawl credits.</p>
+
+<div class="idea-overview">
+  <div class="ov"><strong>{{ counts['all'] }}</strong><span>ideas</span></div>
+  <div class="ov ov-good"><strong>{{ bands.good }}</strong><span>strong (≥ 75)</span></div>
+  <div class="ov ov-ok"><strong>{{ bands.ok }}</strong><span>worth a look (55–74)</span></div>
+  <div class="ov ov-weak"><strong>{{ bands.weak }}</strong><span>weak (&lt; 55)</span></div>
+  <div class="ov-legend muted small">
+    <strong>Fit</strong> = 40% call fit + 35% team expertise + 25% readiness, scored by a strict AI reviewer.
+    <strong>Readiness</strong> is high when few partners, skills or eligibility checks are missing.
+    Based on {{ n_pubs }} publications of the tracked scientists; no Firecrawl credits used.
+  </div>
+</div>
 
 <form class="filters" method="get" action="/ideas">
   <input type="hidden" name="view" value="{{ f.view }}">
@@ -25,12 +45,12 @@
       {% for s in scientists %}<option value="{{ s.id }}" {{ 'selected' if f.scientist == s.id|string }}>{{ s.name }}</option>{% endfor %}
     </select>
     <select name="min_fit" onchange="this.form.submit()">
-      {% for key, label in [('','Any fit'),('60','Fit ≥ 60'),('70','Fit ≥ 70'),('80','Fit ≥ 80')] %}
+      {% for key, label in [('','Any fit'),('55','Fit ≥ 55'),('65','Fit ≥ 65'),('75','Fit ≥ 75')] %}
         <option value="{{ key }}" {{ 'selected' if f.min_fit == key }}>{{ label }}</option>
       {% endfor %}
     </select>
     <select name="sort" onchange="this.form.submit()">
-      {% for key, label in [('fit','Sort: best fit'),('deadline','Sort: deadline'),('newest','Sort: newest')] %}
+      {% for key, label in [('fit','Sort: best fit'),('deadline','Sort: deadline'),('ready','Sort: readiness'),('newest','Sort: newest')] %}
         <option value="{{ key }}" {{ 'selected' if f.sort == key }}>{{ label }}</option>
       {% endfor %}
     </select>
@@ -41,56 +61,86 @@
 </form>
 
 {% for i in rows %}
+{% set rv = loads(i.review, {}) %}
+{% set gaps = rv.get('gaps', []) %}
 <article class="idea card {{ 'removable' if f.view != 'dismissed' }}" id="idea-{{ i.id }}" data-id="{{ i.id }}" data-api="/api/ideas">
-  <div class="idea-head">
-    {{ i.fit_score|score_pill(None, True) }}
-    <div class="idea-title">
-      <h2>{% if not i.seen %}<span class="badge badge-new">NEW</span> {% endif %}{{ i.title }}{% if i.acronym %} <span class="muted">({{ i.acronym }})</span>{% endif %}</h2>
-      <div class="sub">
-        for <a href="/calls/{{ i.call_id }}">{{ i.call_title|truncate(140) }}</a>
-        {% if i.programme %} · {{ i.programme }}{% endif %}
-        · {{ i.source_name }}
-      </div>
-      <div class="sub">
-        Deadline <strong class="{{ i.deadline|urgency }}">{{ i.deadline|d or 'open' }}</strong>{% if i.deadline %} ({{ i.deadline|days_left }}){% endif %}
-        {% if i.funding_per_project %} · {{ i.funding_per_project }}{% elif i.budget_text %} · budget {{ i.budget_text }}{% endif %}
+  <div class="idea-top">
+    <div class="ring r-{{ band(i.fit_score) }}" style="--v: {{ i.fit_score or 0 }}" title="Overall fit">
+      <span>{{ i.fit_score if i.fit_score is not none else '–' }}</span><small>fit</small>
+    </div>
+    <div class="idea-main">
+      <h2>{% if not i.seen %}<span class="badge badge-new">NEW</span> {% endif %}{{ i.title }}{% if i.acronym %} <span class="acr">{{ i.acronym }}</span>{% endif %}</h2>
+      <div class="call-line">for <a href="/calls/{{ i.call_id }}">{{ i.call_title|truncate(150) }}</a></div>
+      <div class="pills">
+        {% if i.deadline %}<span class="pill pill-deadline {{ i.deadline|urgency }}" title="Deadline">⏱ {{ i.deadline|days_left }} · {{ i.deadline|d }}</span>
+        {% else %}<span class="pill">⏱ open / rolling</span>{% endif %}
+        {% if i.funding_per_project %}<span class="pill pill-money" title="Funding per project">€ {{ i.funding_per_project|replace('€', '')|truncate(48) }}</span>
+        {% elif i.budget_text %}<span class="pill pill-money" title="Total budget">€ {{ i.budget_text|replace('€', '') }} total</span>{% endif %}
+        {% if i.programme %}<span class="pill">{{ i.programme|truncate(40) }}</span>{% endif %}
+        <span class="pill pill-light">{{ i.source_name }}</span>
       </div>
     </div>
     <div class="idea-actions">
       <button class="star {{ 'on' if i.saved }}" data-action="{{ 'unsave' if i.saved else 'save' }}" title="Save">★</button>
+      <a class="btn btn-sm" href="/ideas/{{ i.id }}/pdf" title="Download this idea as PDF">PDF</a>
       {% if i.dismissed %}<button class="icon" data-action="restore" title="Restore">↺</button>
       {% else %}<button class="icon" data-action="dismiss" title="Dismiss">✕</button>{% endif %}
     </div>
   </div>
 
-  <p class="fit-reason">{{ i.fit_reason }}</p>
-  <p>{{ i.summary }}</p>
-
-  <div class="team">
-    {% for t in loads(i.team, []) %}
-      <span class="member">{% if t.scientist_id %}<a href="/scientists?scientist={{ t.scientist_id }}">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}<span class="muted"> — {{ t.role }}</span></span>
-    {% endfor %}
+  <div class="idea-body">
+    <div class="meters">
+      {{ meter('Call fit', i.score_call, rv.get('notes', {}).get('call'), 'How precisely the idea answers the call scope and type of action') }}
+      {{ meter('Team expertise', i.score_team, rv.get('notes', {}).get('team'), "How strongly the team's own publications prove they can deliver") }}
+      {{ meter('Readiness', i.score_ready, rv.get('notes', {}).get('ready'), 'High = few partners, skills or eligibility checks missing') }}
+    </div>
+    <div class="idea-text">
+      {% if rv.get('verdict') %}<p class="verdict">{{ rv.verdict }}</p>{% endif %}
+      <p class="summary">{{ i.summary }}</p>
+      <div class="team">
+        {% for t in loads(i.team, []) %}
+          <span class="member" title="{{ t.role }}">
+            <span class="avatar">{{ t.name|initials }}</span>
+            <span class="who-txt">{% if t.scientist_id %}<a href="/scientists?scientist={{ t.scientist_id }}">{{ t.name }}</a>{% else %}{{ t.name }}{% endif %}
+              <span class="muted">{{ t.role|truncate(70) }}</span></span>
+          </span>
+        {% endfor %}
+      </div>
+    </div>
   </div>
 
+  {% if gaps %}
+  <div class="gaps">
+    <span class="gaps-label">To close:</span>
+    {% for g in gaps %}<span class="gap sev-{{ g.severity }}" title="{{ g.severity }} · {{ g.kind }}"><i></i>{{ g.text }}</span>{% endfor %}
+  </div>
+  {% endif %}
+
   <details class="idea-more">
-    <summary>Full idea: objectives, work plan, impact, supporting papers</summary>
+    <summary>Full idea: objectives, work plan, call fit, impact, gaps, supporting papers</summary>
+    <h3>Summary</h3>
+    <p>{{ i.summary }}</p>
     <div class="idea-grid">
       <div>
         <h3>Objectives</h3>
         <ol>{% for o in loads(i.objectives, []) %}<li>{{ o }}</li>{% endfor %}</ol>
         <h3>Work packages</h3>
-        <ul>{% for w in loads(i.work_packages, []) %}<li>{{ w }}</li>{% endfor %}</ul>
-      </div>
-      <div>
-        <h3>Fit with the call</h3>
-        <p>{{ i.call_alignment }}</p>
+        <ul class="wps">{% for w in loads(i.work_packages, []) %}<li>{{ w }}</li>{% endfor %}</ul>
         <h3>Expected impact</h3>
         <p>{{ i.impact }}</p>
-        <h3>Gaps &amp; partners to find</h3>
-        <p>{{ i.gaps }}</p>
+      </div>
+      <div>
+        <h3>Fit with the call <span class="h-score s-{{ band(i.score_call) }}">{{ i.score_call if i.score_call is not none else '–' }}/100</span></h3>
+        <p>{{ i.call_alignment }}</p>
+        {% if i.fit_reason %}<p class="muted">{{ i.fit_reason }}</p>{% endif %}
+        <h3>Gaps &amp; partners to find <span class="h-score s-{{ band(i.score_ready) }}">readiness {{ i.score_ready if i.score_ready is not none else '–' }}/100</span></h3>
+        {% if gaps %}
+        <ul class="gap-rows">{% for g in gaps %}<li><span class="sev sev-{{ g.severity }}">{{ g.severity }}</span> <span class="kind">{{ g.kind }}</span> {{ g.text }}</li>{% endfor %}</ul>
+        {% endif %}
+        <p class="muted">{{ i.gaps }}</p>
       </div>
     </div>
-    <h3>Supporting publications</h3>
+    <h3>Supporting publications <span class="h-score s-{{ band(i.score_team) }}">team expertise {{ i.score_team if i.score_team is not none else '–' }}/100</span></h3>
     <ul class="support">
       {% for pid in loads(i.publication_ids, []) %}{% set p = pubs.get(pid) %}{% if p %}
         <li>{% if p.url %}<a href="{{ p.url }}" target="_blank" rel="noopener">{{ p.title }}</a>{% else %}{{ p.title }}{% endif %}
@@ -99,7 +149,8 @@
     </ul>
     <div class="idea-foot muted small">
       Drafted {{ (i.updated_at or i.created_at)|ago }} · semantic match {{ '%.2f'|format(i.match_score or 0) }}
-      <button class="link-btn" data-action="refresh">Regenerate idea</button>
+      · <button class="link-btn" data-action="refresh">Regenerate idea</button>
+      · <a href="/ideas/{{ i.id }}/pdf">Download PDF</a>
     </div>
   </details>
 </article>

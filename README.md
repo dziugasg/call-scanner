@@ -56,7 +56,13 @@ Links open calls with the tracked scientists' publications and drafts grant idea
    summary, objectives, work packages, impact, fit with the call, team roles, supporting publications and gaps
    (partners or expertise to find). EU topics get their full description from the portal first (free).
 
-Ideas can be saved, dismissed or regenerated; a call's page also offers **Draft project idea** for any single call.
+4. A separate, strict AI reviewer scores each idea 0–100 on **call fit**, **team expertise** (evidence in the team's
+   publications) and **readiness** (100 = no partners, skills or eligibility checks missing) and lists the gaps with
+   severity. The overall fit is 40% call fit + 35% team expertise + 25% readiness.
+
+Ideas can be saved, dismissed, regenerated or downloaded as a **PDF** (one page per idea section, with scores and
+gaps); a call's page also offers **Draft project idea** for any single call. PDF export needs a Unicode TrueType font:
+DejaVu Sans (installed in the Docker image) or Arial on macOS, or set `PDF_FONT` / `PDF_FONT_BOLD`.
 
 ## Run locally
 
@@ -109,7 +115,8 @@ src/calls_scanner/
   ai.py             prompts and schemas: listing / detail extraction, relevance, duplicates
   relevance.py      interests profile, embeddings, scoring, de-duplication
   store.py          matching, change tracking, notifications
-  ideas.py          Project ideas: call-publication matching, screening and idea drafting
+  ideas.py          Project ideas: call-publication matching, screening, drafting and review
+  pdf.py            PDF export of a project idea
   publications.py   Scientists: profile fetchers (PubMed, OpenAlex, Scholar, ResearchGate, web), merging, enrichment
   db.py             SQLite schema, default sources and scientists
 ```

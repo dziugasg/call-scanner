@@ -279,6 +279,11 @@ MIGRATIONS = [
     ("publications", "topics", "TEXT"),      # JSON list of 2-3 specific topic tags
     ("publications", "tagged_at", "TEXT"),
     ("publications", "embedding", "BLOB"),
+    ("project_ideas", "score_call", "INTEGER"),     # reviewer: fit with the call's scope 0-100
+    ("project_ideas", "score_team", "INTEGER"),     # reviewer: evidence of the team's expertise 0-100
+    ("project_ideas", "score_ready", "INTEGER"),    # reviewer: readiness - 100 = no gaps to close
+    ("project_ideas", "review", "TEXT"),            # JSON {verdict, notes{call,team,ready}, gaps[{text,kind,severity}]}
+    ("project_ideas", "evaluated_at", "TEXT"),
 ]
 
 

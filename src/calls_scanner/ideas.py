@@ -6,6 +6,8 @@ Pipeline (one background job):
   3. Screening: Gemini rates the best semantic matches (in batches) for how competitive the team would be,
      considering type of action and eligibility, not just topic. Results are cached in idea_screens.
   4. Drafting: for the best-rated calls Gemini writes a project idea grounded in the team's publications.
+  5. Review: a separate, strict Gemini pass scores call fit, team expertise and readiness (gaps) and lists the gaps;
+     the overall fit score is their weighted average.
 No Firecrawl credits are used (EU topic details come from the free portal JSON).
 """
 
@@ -301,10 +303,120 @@ def draft_idea(conn, match: dict, portfolio: str, authors: dict) -> int | None:
              title = excluded.title, acronym = excluded.acronym, summary = excluded.summary,
              objectives = excluded.objectives, work_packages = excluded.work_packages, impact = excluded.impact,
              call_alignment = excluded.call_alignment, team = excluded.team, publication_ids = excluded.publication_ids,
-             gaps = excluded.gaps, match_score = excluded.match_score, updated_at = excluded.created_at, seen = 0""",
+             gaps = excluded.gaps, match_score = excluded.match_score, updated_at = excluded.created_at, seen = 0,
+             evaluated_at = NULL""",
         (*values, c["id"]))
     conn.commit()
     return conn.execute("SELECT id FROM project_ideas WHERE call_id = ?", (c["id"],)).fetchone()["id"]
+
+
+# --------------------------------------------------------------- reviewing
+
+REVIEW_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "call_fit": {"type": "INTEGER", "description": "0-100"},
+        "call_fit_note": {"type": "STRING"},
+        "team_expertise": {"type": "INTEGER", "description": "0-100"},
+        "team_expertise_note": {"type": "STRING"},
+        "readiness": {"type": "INTEGER", "description": "0-100, 100 = nothing missing"},
+        "readiness_note": {"type": "STRING"},
+        "verdict": {"type": "STRING", "description": "One plain-language sentence: should the team pursue this and why"},
+        "gaps": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "text": {"type": "STRING", "description": "What is missing, concretely (max ~15 words)"},
+                    "kind": {"type": "STRING", "enum": ["partner", "expertise", "eligibility", "resources", "data", "other"]},
+                    "severity": {"type": "STRING", "enum": ["high", "medium", "low"]},
+                },
+                "required": ["text", "kind", "severity"],
+            },
+        },
+    },
+    "required": ["call_fit", "call_fit_note", "team_expertise", "team_expertise_note", "readiness", "readiness_note",
+                 "verdict", "gaps"],
+}
+
+REVIEW_PROMPT = """You are a strict, experienced evaluator on a grant panel. Assess the project idea below for the
+funding call, as if deciding whether the research team should invest weeks in writing the proposal.
+
+Score three dimensions from 0 to 100 and be critical - most ideas are NOT excellent:
+- call_fit: how precisely the idea answers the call's scope, expected outcomes and type of action
+  (90+ = could be the call's textbook example; 70-89 = clearly in scope; 50-69 = partly in scope / needs reframing;
+  below 50 = mismatch or wrong type of action).
+- team_expertise: how strongly the team's OWN publications prove they can deliver the core work
+  (90+ = several directly relevant papers on the exact topic; 70-89 = solid related work; 50-69 = adjacent work only;
+  below 50 = little evidence).
+- readiness: how little is missing to submit a competitive, eligible proposal - consortium/partners required by the
+  call, missing expertise, eligibility conditions, data or infrastructure access, time to deadline
+  (90+ = could start writing now; 70-89 = a few partners or checks; 50-69 = significant gaps;
+  below 50 = major blockers).
+Give each a one-sentence note. List the concrete gaps (partners, expertise, eligibility checks, resources, data) with
+severity. Write in English.
+
+TEAM: {team}
+
+CALL: {call_title}
+Programme: {programme} | Deadline: {deadline} | Per project: {fpp}
+{call_text}
+Eligibility: {eligibility}
+
+PROJECT IDEA: {title}
+{summary}
+Objectives: {objectives}
+Work packages: {wps}
+Team roles: {roles}
+Drafter's notes on gaps: {gaps}
+Supporting team publications: {pubs}
+"""
+
+WEIGHTS = {"call": 0.4, "team": 0.35, "ready": 0.25}
+
+
+def review_idea(conn, idea_id: int) -> bool:
+    i = conn.execute(
+        """SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.funding_per_project, c.summary AS call_summary,
+             c.description AS call_description, c.eligibility FROM project_ideas i JOIN calls c ON c.id = i.call_id
+           WHERE i.id = ?""", (idea_id,)).fetchone()
+    if not i:
+        return False
+    pub_ids = db.loads(i["publication_ids"], [])
+    pubs = [r["title"] for r in conn.execute(
+        f"SELECT title FROM publications WHERE id IN ({','.join('?' * len(pub_ids))})", pub_ids)] if pub_ids else []
+    team = "; ".join(s["name"] + (f" ({s['affiliation']})" if s["affiliation"] else "")
+                     for s in conn.execute("SELECT name, affiliation FROM scientists WHERE enabled = 1"))
+    prompt = REVIEW_PROMPT.format(
+        team=team, call_title=i["call_title"], programme=i["programme"] or "-", deadline=i["deadline"] or "open",
+        fpp=i["funding_per_project"] or "-",
+        call_text=" ".join(x for x in (i["call_summary"], i["call_description"]) if x)[:3500] or "(only the title is known)",
+        eligibility=(i["eligibility"] or "-")[:1500], title=i["title"], summary=i["summary"],
+        objectives="; ".join(db.loads(i["objectives"], [])), wps="; ".join(db.loads(i["work_packages"], [])),
+        roles="; ".join(f"{t['name']}: {t['role']}" for t in db.loads(i["team"], [])), gaps=i["gaps"] or "-",
+        pubs="; ".join(pubs) or "-")
+    try:
+        r = gemini_json(prompt, REVIEW_SCHEMA, temperature=0.1)
+    except ApiError as e:
+        log.warning("Reviewing idea %s failed: %s", idea_id, e)
+        return False
+    clamp = lambda v: max(0, min(100, int(v or 0)))  # noqa: E731
+    sc, st, sr = clamp(r.get("call_fit")), clamp(r.get("team_expertise")), clamp(r.get("readiness"))
+    overall = round(WEIGHTS["call"] * sc + WEIGHTS["team"] * st + WEIGHTS["ready"] * sr)
+    order = {"high": 0, "medium": 1, "low": 2}
+    gaps = sorted(r.get("gaps", []), key=lambda g: order.get(g.get("severity"), 3))
+    review = {"verdict": r.get("verdict"), "notes": {"call": r.get("call_fit_note"), "team": r.get("team_expertise_note"),
+                                                     "ready": r.get("readiness_note")}, "gaps": gaps}
+    conn.execute(
+        """UPDATE project_ideas SET score_call = ?, score_team = ?, score_ready = ?, fit_score = ?, review = ?,
+             evaluated_at = ? WHERE id = ?""", (sc, st, sr, overall, db.dumps(review), db.now(), idea_id))
+    conn.commit()
+    return True
+
+
+def review_missing(conn) -> int:
+    ids = [r["id"] for r in conn.execute("SELECT id FROM project_ideas WHERE evaluated_at IS NULL")]
+    return sum(review_idea(conn, i) for i in ids)
 
 
 def _prepare(conn, call_rows) -> None:
@@ -333,7 +445,9 @@ def generate(call_id: int | None = None, trigger: str = "manual") -> dict:
             matches = semantic_matches(conn, [call_id])
             if matches:
                 _prepare(conn, [matches[0]["call"]])
-                if draft_idea(conn, matches[0], portfolio, authors):
+                iid = draft_idea(conn, matches[0], portfolio, authors)
+                if iid:
+                    review_idea(conn, iid)
                     stats["drafted"] = 1
             return stats
 
@@ -358,7 +472,9 @@ def generate(call_id: int | None = None, trigger: str = "manual") -> dict:
         for cid, _ in pool:
             iid = draft_idea(conn, by_id[cid], portfolio, authors)
             if iid:
+                review_idea(conn, iid)
                 new_ids.append(iid)
+        review_missing(conn)
         stats["drafted"] = len(new_ids)
         _meta_set(conn, "ideas_last_run", db.now())
         if new_ids:

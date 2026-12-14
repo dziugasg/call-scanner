@@ -703,6 +703,7 @@ IDEA_VIEWS = [("all", "All"), ("new", "New"), ("saved", "Saved"), ("dismissed", 
 IDEA_SORTS = {
     "fit": "i.fit_score DESC, i.match_score DESC",
     "deadline": "c.deadline IS NULL, c.deadline, i.fit_score DESC",
+    "ready": "i.score_ready IS NULL, i.score_ready DESC, i.fit_score DESC",
     "newest": "COALESCE(i.updated_at, i.created_at) DESC",
 }
 
@@ -728,6 +729,9 @@ def ideas_page(request: Request, view: str = "all", scientist: str = "", sort: s
         frm = "FROM project_ideas i JOIN calls c ON c.id = i.call_id JOIN sources s ON s.id = c.source_id"
         counts = {k: conn.execute(f"SELECT COUNT(*) {frm} WHERE {' AND '.join([w, *base])}", args).fetchone()[0]
                   for k, w in view_where.items()}
+        band_sql = {"good": "i.fit_score >= 75", "ok": "i.fit_score >= 55 AND i.fit_score < 75", "weak": "i.fit_score < 55"}
+        bands = {k: conn.execute(f"SELECT COUNT(*) {frm} WHERE {' AND '.join([view_where['all'], w, *base])}",
+                                 args).fetchone()[0] for k, w in band_sql.items()}
         rows = conn.execute(
             f"""SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.status AS call_status, c.budget_text,
                   c.funding_per_project, c.url AS call_url, s.name AS source_name {frm}
@@ -750,9 +754,23 @@ def ideas_page(request: Request, view: str = "all", scientist: str = "", sort: s
 
     busy = scanner.status()
     running = any(k == "ideas" for k, _ in ([busy["current"]] if busy["current"] else []) + busy["pending"])
-    return render(request, "ideas.html", "ideas", rows=rows, counts=counts, views=IDEA_VIEWS, f=f, link=link,
+    return render(request, "ideas.html", "ideas", rows=rows, counts=counts, bands=bands, views=IDEA_VIEWS, f=f, link=link,
                   pubs=pubs, scientists=scientists, last_run=last_run, n_pubs=n_pubs, running=running,
                   loads=db.loads)
+
+
+@app.get("/ideas/{idea_id}/pdf")
+def idea_pdf(idea_id: int):
+    from . import pdf
+
+    with db.session() as conn:
+        data = pdf.idea_pdf(conn, idea_id)
+        title = conn.execute("SELECT COALESCE(acronym, title) FROM project_ideas WHERE id = ?", (idea_id,)).fetchone()
+    if data is None:
+        return HTMLResponse("Idea not found", 404)
+    name = re.sub(r"[^A-Za-z0-9]+", "-", (title[0] if title else "idea") or "idea").strip("-")[:60] or "idea"
+    return Response(data, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="project-idea-{idea_id}-{name}.pdf"'})
 
 
 @app.post("/ideas/generate")
