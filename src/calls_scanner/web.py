@@ -857,6 +857,13 @@ def api_status():
     return {"busy": bool(st["current"]), "label": label, "pending": len(st["pending"]), "unread": unread}
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    from fastapi.responses import FileResponse
+
+    return FileResponse(HERE / "static" / "icons" / "favicon.ico", media_type="image/x-icon")
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}

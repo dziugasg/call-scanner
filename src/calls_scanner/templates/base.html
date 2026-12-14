@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Calls{% endblock %} · Calls Scanner</title>
   <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=12">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' rx='4' fill='%232563eb'/><path d='M4 8.5l2.5 2.5L12 5.5' stroke='white' stroke-width='2' fill='none'/></svg>">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', path='icons/favicon-32x32.png') }}">
+  <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', path='icons/favicon-16x16.png') }}">
+  <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', path='icons/apple-touch-icon.png') }}">
+  <link rel="manifest" href="{{ url_for('static', path='icons/site.webmanifest') }}">
 </head>
 {% set area = 'calls' if nav in ('calls', 'deadlines', 'sources', 'settings') else nav %}
 <body class="{{ 'has-subnav' if area == 'calls' }}">
