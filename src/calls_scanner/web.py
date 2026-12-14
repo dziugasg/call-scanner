@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from . import config, db, publications, relevance, scanner, store
-from .clients import firecrawl_credits
+from .clients import firecrawl_credits_all
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
@@ -389,7 +389,7 @@ def sources_page(request: Request):
             "SELECT COALESCE(SUM(credits), 0) FROM scan_runs WHERE started_at >= ?", (_since(30),)
         ).fetchone()[0]
     return render(
-        request, "sources.html", "sources", sources=sources, runs=runs, credits=firecrawl_credits(),
+        request, "sources.html", "sources", sources=sources, runs=runs, credits=firecrawl_credits_all(),
         month_credits=month_credits, job=scanner.status(), default_interval=config.DEFAULT_SCAN_INTERVAL_HOURS,
     )
 

@@ -22,6 +22,8 @@ publications of chosen researchers from their profile links.
   per source scan. Relevant calls are re-checked every 7 days and saved calls every 2 days, or immediately when their listing entry changes.
 - The EU portal uses no Firecrawl credits.
 - Expect roughly 100–200 credits/month with the defaults. Credits left and credits used are shown on the Sources page.
+- Several Firecrawl keys can be set (`FIRECRAWL_API_KEY` plus comma-separated `FIRECRAWL_API_KEYS`). The key whose
+  credits reset soonest is used first, and when a key runs out of credits the next one takes over automatically.
 
 ## Scientists (latest publications)
 

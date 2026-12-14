@@ -20,6 +20,10 @@ DATA_DIR = Path(os.getenv("DATA_DIR", ROOT / "data"))
 DB_PATH = DATA_DIR / "calls.db"
 
 FIRECRAWL_API_KEY = os.getenv("FIRECRAWL_API_KEY", "")
+# Several Firecrawl keys can be used: FIRECRAWL_API_KEY plus a comma-separated FIRECRAWL_API_KEYS. The key whose
+# credits reset soonest is used first; when a key runs out of credits the next one takes over.
+FIRECRAWL_API_KEYS = list(dict.fromkeys(
+    k.strip() for k in [*os.getenv("FIRECRAWL_API_KEYS", "").split(","), FIRECRAWL_API_KEY] if k.strip()))
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
 GEMINI_EMBED_MODEL = os.getenv("GEMINI_EMBED_MODEL", "gemini-embedding-001")

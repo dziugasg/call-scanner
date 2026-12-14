@@ -4,8 +4,9 @@
 <div class="page-head">
   <h1>Funding sources</h1>
   <div class="head-meta">
-    {% if credits %}Firecrawl credits left: <strong>{{ credits.remainingCredits }}</strong> / {{ credits.planCredits }}
-      (resets {{ credits.billingPeriodEnd|d }}) · {% endif %}
+    {% if credits %}Firecrawl credits left:
+      {% for c in credits %}<span title="Key {{ c.key }}{{ ' · used first' if loop.first and credits|length > 1 }}"><strong>{{ c.remainingCredits }}</strong> / {{ c.planCredits }}
+        (resets {{ c.billingPeriodEnd|d }})</span>{{ ', ' if not loop.last }}{% endfor %} · {% endif %}
     used by scans in last 30 days: <strong>{{ month_credits }}</strong>
     <form method="post" action="/sources/scan-all" class="inline"><button class="btn btn-sm">Scan all now</button></form>
   </div>
