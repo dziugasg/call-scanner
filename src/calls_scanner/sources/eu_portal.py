@@ -2,12 +2,18 @@
 
 The portal page (…/opportunities/calls-for-proposals) is a JavaScript app backed by this API, so we query the
 API directly for open and forthcoming grants, cascade-funding calls and calls for proposals.
+
+The search API is sometimes down for days while the portal's static files keep working. In that case the grant topics
+are read from the portal's own data export instead (it has no cascade-funding calls, so those are left untouched).
 """
 
 import html
+import io
 import json
 import logging
 import re
+import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
@@ -21,6 +27,7 @@ log = logging.getLogger(__name__)
 API = "https://api.tech.ec.europa.eu/search-api/prod/rest"
 PORTAL = "https://ec.europa.eu/info/funding-tenders/opportunities/portal/screen/opportunities"
 DATA = "https://ec.europa.eu/info/funding-tenders/opportunities/data"
+EXPORT = f"{DATA}/referenceData/grantsTenders.json"  # every grant topic and tender, ~130 MB of JSON (gzipped)
 TYPES = {"1": "Grant topic", "2": "Call for proposals", "8": "Cascade funding"}
 STATUS = {"31094501": "forthcoming", "31094502": "open", "31094503": "closed"}
 QUERY = {"bool": {"must": [{"terms": {"type": list(TYPES)}}, {"terms": {"status": ["31094501", "31094502"]}}]}}
@@ -43,6 +50,7 @@ def _post(endpoint: str, *, page: int | None = None, page_size: int = 100) -> di
         except (httpx.HTTPError, ValueError):
             if attempt == 2:
                 raise
+            time.sleep(5 * (attempt + 1))
     return {}
 
 
@@ -94,6 +102,83 @@ def fetch_all() -> list[dict]:
     for p in range(2, pages + 1):
         results.extend(_post("search", page=p).get("results", []))
     return results
+
+
+def _iter_array(chunks, key: str):
+    """Yield the objects of the JSON array `key` from text chunks, without holding the whole document in memory.
+    Raises ValueError if the text ends before the array does, so a cut-off download is never taken as complete."""
+    decoder = json.JSONDecoder()
+    buf, pos, started = "", 0, False
+    for chunk in chunks:
+        buf, pos = buf[pos:] + chunk, 0
+        if not started:
+            m = re.search(rf'"{re.escape(key)}"\s*:\s*\[', buf)
+            if not m:
+                pos = max(0, len(buf) - len(key) - 20)
+                continue
+            started, pos = True, m.end()
+        while True:
+            while pos < len(buf) and buf[pos] in " \t\r\n,":
+                pos += 1
+            if pos >= len(buf):
+                break
+            if buf[pos] == "]":
+                return
+            try:
+                obj, pos = decoder.raw_decode(buf, pos)
+            except ValueError:
+                break  # the object continues in the next chunk
+            yield obj
+    raise ValueError(f"The EU portal export ended before the end of '{key}'")
+
+
+def _export_result(x: dict) -> dict:
+    """An entry of the portal's data export in the shape of a search API result."""
+    programme = x.get("frameworkProgramme") or {}
+    actions = [a.get("description") for a in x.get("topicActions") or [] if a.get("description")]
+    return {
+        "reference": f"{x['ccm2Id']}TOPICSen" if x.get("ccm2Id") else None,  # same id as in the search API
+        "metadata": {
+            "type": ["1"],
+            "identifier": [x["identifier"]],
+            "title": [x.get("title")],
+            "callTitle": [x.get("callTitle")],
+            "status": [str((x.get("status") or {}).get("id") or "")],
+            "startDate": [x.get("plannedOpeningDateLong")],
+            "deadlineDate": x.get("deadlineDatesLong") or [],
+            "frameworkProgramme": [str(programme.get("id") or "")],
+            "keywords": [json.dumps(x.get("keywords") or [])],
+            "typesOfAction": actions,
+        },
+    }
+
+
+def fetch_export() -> tuple[list[dict], dict[str, str]]:
+    """Open and forthcoming grant topics from the portal's data export, plus programme names."""
+    topics: dict = {}
+    with tempfile.TemporaryFile() as f:
+        with httpx.stream("GET", EXPORT, timeout=60) as r:
+            r.raise_for_status()
+            for chunk in r.iter_bytes():
+                f.write(chunk)
+        f.seek(0)
+        text = io.TextIOWrapper(f, encoding="utf-8")
+        for x in _iter_array(iter(lambda: text.read(1 << 20), ""), "GrantTenderObj"):
+            if x.get("type") != 1 or not x.get("identifier"):
+                continue
+            # A topic moved to another call (or cancelled) is listed twice under one id: the later entry is current.
+            key = x.get("ccm2Id") or x["identifier"]
+            if str((x.get("status") or {}).get("id") or "") in ("31094501", "31094502"):
+                topics[key] = x
+            else:
+                topics.pop(key, None)
+    results, programmes = [], {}
+    for x in topics.values():
+        results.append(_export_result(x))
+        programme = x.get("frameworkProgramme") or {}
+        if programme.get("id"):
+            programmes[str(programme["id"])] = programme.get("description")
+    return results, programmes
 
 
 def to_item(result: dict, programmes: dict[str, str]) -> dict | None:
@@ -159,8 +244,18 @@ def to_item(result: dict, programmes: dict[str, str]) -> dict | None:
 
 
 def scan_listing(conn, source, stats) -> None:
-    programmes = programme_names()
-    results = fetch_all()
+    topics_only = False
+    try:
+        results = fetch_all()
+        programmes = programme_names()
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("EU search API failed (%s) - reading the portal's data export instead", type(e).__name__)
+        try:
+            results, programmes = fetch_export()
+        except (httpx.HTTPError, ValueError) as e2:
+            raise RuntimeError(f"The EU portal is not responding (search API: {type(e).__name__}, "
+                               f"data export: {type(e2).__name__})") from e2
+        topics_only = True
     seen: set[int] = set()
     for r in results:
         item = to_item(r, programmes)
@@ -177,8 +272,10 @@ def scan_listing(conn, source, stats) -> None:
     if not seen:
         raise RuntimeError("The EU portal API returned no open or forthcoming calls")
     stats.found = len(seen)
-    rows = conn.execute("SELECT id FROM calls WHERE source_id = ? AND removed_from_source = 0", (source["id"],)).fetchall()
+    rows = conn.execute("SELECT id, extra FROM calls WHERE source_id = ? AND removed_from_source = 0", (source["id"],)).fetchall()
     for row in rows:
+        if topics_only and loads(row["extra"], {}).get("type") != TYPES["1"]:
+            continue  # the export does not list this kind of call, so its absence says nothing
         if row["id"] not in seen:
             conn.execute("UPDATE calls SET removed_from_source = 1 WHERE id = ?", (row["id"],))
     conn.commit()

@@ -195,6 +195,13 @@ CREATE TABLE IF NOT EXISTS publication_links (
 );
 CREATE INDEX IF NOT EXISTS ix_publinks_sci ON publication_links(scientist_id);
 
+CREATE TABLE IF NOT EXISTS publication_aliases (  -- ids of duplicate entries that were merged into another paper
+  kind TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  publication_id INTEGER NOT NULL REFERENCES publications(id) ON DELETE CASCADE,
+  PRIMARY KEY (kind, external_id)
+);
+
 -- Project ideas: AI-drafted grant ideas linking an open call to the tracked scientists' publications.
 CREATE TABLE IF NOT EXISTS project_ideas (
   id INTEGER PRIMARY KEY,

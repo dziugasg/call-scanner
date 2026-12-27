@@ -20,7 +20,7 @@ publications of chosen researchers from their profile links.
 - Each scan of a website costs 1 credit per listing page (the six default sources use about 6–8 credits per full round).
 - A call's own page is only scraped (1 credit) when the call is **saved** or **relevant**, at most `MAX_DETAIL_SCRAPES_PER_SCAN`
   per source scan. Relevant calls are re-checked every 7 days and saved calls every 2 days, or immediately when their listing entry changes.
-- The EU portal uses no Firecrawl credits.
+- The EU portal uses no Firecrawl credits. When its search API is down, grant topics are read from the portal's data export instead.
 - Expect roughly 100–200 credits/month with the defaults. Credits left and credits used are shown on the Sources page.
 - Several Firecrawl keys can be set (`FIRECRAWL_API_KEY` plus comma-separated `FIRECRAWL_API_KEYS`). The key whose
   credits reset soonest is used first, and when a key runs out of credits the next one takes over automatically.

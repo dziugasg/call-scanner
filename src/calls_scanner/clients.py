@@ -3,6 +3,7 @@
 import json
 import logging
 import math
+import socket
 import threading
 import time
 
@@ -17,6 +18,24 @@ class ApiError(RuntimeError):
     pass
 
 
+def wait_online(max_checks: int = 60, pause: float = 10.0) -> bool:
+    """Wait (up to ~10 minutes) for a working internet connection. A laptop that just woke from sleep, or wakes
+    briefly in the background, often has none yet, and scans started then would fail for no real reason."""
+    for check in range(max_checks):
+        for host in ("ec.europa.eu", "api.firecrawl.dev"):
+            try:
+                socket.getaddrinfo(host, 443)
+                if check:
+                    log.info("Back online")
+                return True
+            except OSError:
+                pass
+        if check == 0:
+            log.warning("No internet connection - waiting")
+        time.sleep(pause)
+    return False
+
+
 def _retrying(fn, *, attempts: int = 4, what: str = "request"):
     delay = 3.0
     for attempt in range(1, attempts + 1):
@@ -28,6 +47,8 @@ def _retrying(fn, *, attempts: int = 4, what: str = "request"):
             log.warning("%s failed (%s), retrying in %.0fs", what, e, delay)
             time.sleep(delay)
             delay *= 2
+            if isinstance(e, httpx.ConnectError):
+                wait_online()
 
 
 class _Retryable(Exception):

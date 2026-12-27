@@ -472,11 +472,28 @@ def upsert_fields(conn, row, item: dict) -> None:
         conn.execute(f"UPDATE publications SET {', '.join(f'{k} = ?' for k in upd)} WHERE id = ?", [*upd.values(), row["id"]])
 
 
+def _move_links(conn, from_id: int, to_id: int) -> None:
+    """Hand a duplicate's links to the paper it is merged into, remembering its ids: the site will list it again."""
+    conn.execute("UPDATE publication_aliases SET publication_id = ? WHERE publication_id = ?", (to_id, from_id))
+    conn.execute(
+        """INSERT OR REPLACE INTO publication_aliases (kind, external_id, publication_id)
+           SELECT kind, external_id, ? FROM publication_links WHERE publication_id = ? AND external_id IS NOT NULL""",
+        (to_id, from_id))
+    conn.execute("UPDATE OR IGNORE publication_links SET publication_id = ? WHERE publication_id = ?", (to_id, from_id))
+
+
 def upsert_publication(conn, scientist_id: int, profile_id: int | None, kind: str, item: dict, *, seen: int):
     """Returns (publication_id, created)."""
     ts = db.now()
     doi = norm_doi(item.get("doi"))
     row = find_publication(conn, item)
+    if row is None and item.get("external_id"):
+        # Known entry whose paper was merged into another record with a different title (e.g. listed twice).
+        row = conn.execute(
+            """SELECT p.* FROM publications p WHERE p.id IN (
+                 SELECT publication_id FROM publication_links WHERE kind = ? AND external_id = ?
+                 UNION SELECT publication_id FROM publication_aliases WHERE kind = ? AND external_id = ?) LIMIT 1""",
+            (kind, item["external_id"]) * 2).fetchone()
     created = False
     if row is None:
         url = f"https://doi.org/{doi}" if doi else item.get("url")
@@ -525,8 +542,7 @@ def enrich_openalex(conn, pub_ids: list[int]) -> int:
             if doi and not p["doi"]:
                 other = conn.execute("SELECT id FROM publications WHERE doi = ? AND id != ?", (doi, pid)).fetchone()
                 if other:  # the same work already exists under its DOI -> merge into it
-                    conn.execute("UPDATE OR IGNORE publication_links SET publication_id = ? WHERE publication_id = ?",
-                                 (other["id"], pid))
+                    _move_links(conn, pid, other["id"])
                     conn.execute("DELETE FROM publications WHERE id = ?", (pid,))
                     conn.commit()
                     done += 1
@@ -704,8 +720,7 @@ def dedupe(conn) -> int:
                 continue
             item = {k: other[k] for k in other.keys()}
             upsert_fields(conn, keep, item)
-            conn.execute("UPDATE OR IGNORE publication_links SET publication_id = ? WHERE publication_id = ?",
-                         (keep["id"], other["id"]))
+            _move_links(conn, other["id"], keep["id"])
             conn.execute("UPDATE publications SET saved = MAX(saved, ?), seen = MIN(seen, ?) WHERE id = ?",
                          (other["saved"], other["seen"], keep["id"]))
             conn.execute("UPDATE notifications SET publication_id = ? WHERE publication_id = ?", (keep["id"], other["id"]))
@@ -790,15 +805,18 @@ def scan_scientist(scientist_id: int, trigger: str = "manual") -> dict:
         conn.commit()  # tagging calls Gemini: release the write lock first
         tag_publications(conn)
 
-        if new_ids:
-            first = conn.execute("SELECT title FROM publications WHERE id = ?", (new_ids[0],)).fetchone()
-            text = (f"New publication by {sci['name']}: {first['title'][:140]}" if len(new_ids) == 1 or not first
-                    else f"{len(new_ids)} new publications by {sci['name']}")
-            if first:
-                conn.execute(
-                    """INSERT INTO notifications (created_at, kind, scientist_id, publication_id, message)
-                       VALUES (?, 'new_publication', ?, ?, ?)""",
-                    (db.now(), scientist_id, new_ids[0] if len(new_ids) == 1 else None, text))
+        # Some "new" entries turned out to be known papers above and were merged into them: those are not news.
+        # Papers that still have no date are usually old ones that a site listed without details.
+        new = [r for r in conn.execute(
+            f"SELECT id, title, pub_date FROM publications WHERE id IN ({','.join('?' * len(new_ids))})", new_ids)
+            if r["pub_date"] and _recent(r["pub_date"])] if new_ids else []
+        if new:
+            text = (f"New publication by {sci['name']}: {new[0]['title'][:140]}" if len(new) == 1
+                    else f"{len(new)} new publications by {sci['name']}")
+            conn.execute(
+                """INSERT INTO notifications (created_at, kind, scientist_id, publication_id, message)
+                   VALUES (?, 'new_publication', ?, ?, ?)""",
+                (db.now(), scientist_id, new[0]["id"] if len(new) == 1 else None, text))
         ok = len(errors) < len(profiles) or not profiles
         conn.execute(
             "UPDATE scientists SET status = ?, last_success_at = COALESCE(?, last_success_at), last_error = ? WHERE id = ?",

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from . import config, relevance, store
+from .clients import wait_online
 from .db import connect, now, today
 from .sources import eu_portal, web
 
@@ -59,8 +60,9 @@ def scan_source(source_id: int, trigger: str = "manual") -> Stats:
         stats.changed = _change_count(conn, source_id) - changes_before
         ts = now()
         if error:
-            if source["status"] != "error":
-                store.notify(conn, "scan_error", f"Scanning {source['name']} failed: {error[:300]}", source_id=source_id)
+            # One failure is usually a hiccup and is retried after 6 h; tell the user once when the retry fails too.
+            if _failures_in_a_row(conn, source_id, run_id) == 1:
+                store.notify(conn, "scan_error", f"Scanning {source['name']} failed twice in a row: {error.splitlines()[0][:300]}", source_id=source_id)
             conn.execute(
                 "UPDATE sources SET status = 'error', last_error = ?, last_scan_at = ? WHERE id = ?",
                 (error[:1000], ts, source_id),
@@ -71,6 +73,8 @@ def scan_source(source_id: int, trigger: str = "manual") -> Stats:
                    last_found = ? WHERE id = ?""",
                 (ts, ts, stats.found, source_id),
             )
+            conn.execute("UPDATE notifications SET read = 1 WHERE kind = 'scan_error' AND source_id = ? AND read = 0",
+                         (source_id,))  # it works again
         conn.execute(
             """UPDATE scan_runs SET finished_at = ?, status = ?, found = ?, new_count = ?, changed_count = ?,
                credits = ?, error = ? WHERE id = ?""",
@@ -81,6 +85,17 @@ def scan_source(source_id: int, trigger: str = "manual") -> Stats:
         return stats
     finally:
         conn.close()
+
+
+def _failures_in_a_row(conn, source_id: int, before_run: int) -> int:
+    """How many of the latest finished scans before this one failed."""
+    n = 0
+    for r in conn.execute("SELECT status FROM scan_runs WHERE source_id = ? AND id < ? AND status IN ('ok', 'error') "
+                          "ORDER BY id DESC LIMIT 20", (source_id, before_run)):
+        if r["status"] != "error":
+            break
+        n += 1
+    return n
 
 
 def _change_count(conn, source_id: int) -> int:
@@ -243,6 +258,20 @@ def status() -> dict:
         return {"current": _current["job"], "since": _current["since"], "pending": [(k, a) for k, a, _ in _pending]}
 
 
+def _mark_crashed(table: str, row_id: int, error: Exception) -> None:
+    """Without this a crashed scan would stay "running" and never be scheduled again."""
+    try:
+        conn = connect()
+        try:
+            conn.execute(f"UPDATE {table} SET status = 'error', last_error = ? WHERE id = ?",
+                         (f"{type(error).__name__}: {error}"[:500], row_id))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - the worker thread must survive
+        log.exception("Could not record the failed scan")
+
+
 def _worker() -> None:
     while True:
         kind, arg, trigger = _jobs.get()
@@ -251,6 +280,7 @@ def _worker() -> None:
                 _pending.remove((kind, arg, trigger))
             _current.update(job=(kind, arg), since=now())
         try:
+            wait_online()
             if kind == "scan":
                 scan_source(arg, trigger)
             elif kind == "reassess":
@@ -273,8 +303,10 @@ def _worker() -> None:
                 from .partners import profile_partner
 
                 profile_partner(arg)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             log.exception("Job %s(%s) crashed", kind, arg)
+            if kind in ("scan", "scan_scientist"):
+                _mark_crashed("sources" if kind == "scan" else "scientists", arg, e)
         finally:
             with _lock:
                 _current.update(job=None, since=None)
