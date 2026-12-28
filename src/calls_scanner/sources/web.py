@@ -133,6 +133,7 @@ def fetch_detail(conn, call, stats) -> tuple[bool, list]:
         conn.execute("UPDATE calls SET detail_error = ? WHERE id = ?", (f"AI extraction failed: {e}"[:500], call["id"]))
         conn.commit()
         return False, []
+    detail["identifier"] = detail.get("identifier") or store.call_number(markdown)
     changes = store.apply_detail(conn, call, detail, content_hash)
     conn.commit()
     return first, changes

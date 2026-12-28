@@ -179,6 +179,11 @@ def render(request: Request, name: str, nav: str, **ctx) -> HTMLResponse:
     return templates.TemplateResponse(request, name, {"nav": nav, "unread": unread, "flash": flash, **ctx})
 
 
+# Skips a website's list entry ("…#title") when the same website also has a page for the call.
+OWN_PAGE = """NOT (instr(cs.canonical_url, '#') AND EXISTS (SELECT 1 FROM call_sources o WHERE o.call_id = cs.call_id
+    AND o.source_id = cs.source_id AND NOT instr(o.canonical_url, '#')))"""
+
+
 def short_name(name: str) -> str:
     m = re.search(r"\(([^)]+)\)", name)
     if m and len(m.group(1)) <= 8:
@@ -276,7 +281,7 @@ def calls_page(request: Request, view: str = "", q: str = "", source: str = "", 
             ids = [r["id"] for r in rows]
             for r in conn.execute(
                 f"""SELECT cs.call_id, cs.url, s.name FROM call_sources cs JOIN sources s ON s.id = cs.source_id
-                    WHERE cs.call_id IN ({','.join('?' * len(ids))}) ORDER BY cs.id""",
+                    WHERE cs.call_id IN ({','.join('?' * len(ids))}) AND {OWN_PAGE} ORDER BY cs.id""",
                 ids,
             ):
                 call_sources.setdefault(r["call_id"], []).append({"url": r["url"], "name": r["name"], "short": short_name(r["name"])})
@@ -311,12 +316,16 @@ def call_page(request: Request, call_id: int):
             (call_id,),
         ).fetchone()
         if not c:
+            merged = conn.execute("SELECT call_id FROM call_redirects WHERE old_id = ?", (call_id,)).fetchone()
+            if merged:
+                return RedirectResponse(f"/calls/{merged['call_id']}", 302)
             return HTMLResponse("Call not found", 404)
         conn.execute("UPDATE calls SET seen = 1 WHERE id = ?", (call_id,))
         conn.execute("UPDATE notifications SET read = 1 WHERE call_id = ? AND read = 0", (call_id,))
         sources = conn.execute(
-            "SELECT cs.url, s.name FROM call_sources cs JOIN sources s ON s.id = cs.source_id WHERE cs.call_id = ? ORDER BY cs.id",
-            (call_id,),
+            f"""SELECT cs.url, s.name FROM call_sources cs JOIN sources s ON s.id = cs.source_id WHERE cs.call_id = ? AND {OWN_PAGE}
+               ORDER BY cs.url != ?, cs.id""",
+            (call_id, c["url"]),
         ).fetchall()
         changes = conn.execute(
             "SELECT * FROM call_changes WHERE call_id = ? ORDER BY changed_at DESC, id DESC", (call_id,)
@@ -359,7 +368,7 @@ def deadlines_page(request: Request, scope: str = "relevant"):
         where = "c.saved = 1" if scope == "saved" else "(c.saved = 1 OR c.relevance_score >= ?)"
         args = [] if scope == "saved" else [prefs["min_relevance"]]
         rows = conn.execute(
-            f"""SELECT c.*, s.name AS source_name FROM calls c JOIN sources s ON s.id = c.source_id
+            f"""SELECT c.*, {store.SOURCE_NAMES} AS source_name FROM calls c JOIN sources s ON s.id = c.source_id
                 WHERE c.dismissed = 0 AND c.deadline >= ? AND {where} ORDER BY c.deadline, c.relevance_score DESC""",
             [date.today().isoformat(), *args],
         ).fetchall()
@@ -734,7 +743,7 @@ def ideas_page(request: Request, view: str = "all", scientist: str = "", sort: s
                                  args).fetchone()[0] for k, w in band_sql.items()}
         rows = conn.execute(
             f"""SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.status AS call_status, c.budget_text,
-                  c.funding_per_project, c.url AS call_url, s.name AS source_name {frm}
+                  c.funding_per_project, c.url AS call_url, {store.SOURCE_NAMES} AS source_name {frm}
                 WHERE {' AND '.join([view_where[view], *base])} ORDER BY {IDEA_SORTS[sort]}""", args).fetchall()
         pub_ids = sorted({pid for r in rows for pid in db.loads(r["publication_ids"], [])})
         pubs = {}

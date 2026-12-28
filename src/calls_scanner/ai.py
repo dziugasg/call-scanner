@@ -224,8 +224,13 @@ DUPLICATE_SCHEMA = {
 
 DUPLICATE_PROMPT = """For each pair, decide whether both entries describe the SAME funding call - the same call for
 proposals published by different websites, possibly in different languages (e.g. an international call and a national
-funding agency's page about taking part in that call). Different calls of the same programme, different topics,
-stages or years are NOT the same call.
+funding agency's page about taking part in that call, or two national agencies announcing one call).
+
+NOT the same call: different calls of the same programme, different topics, rounds, stages or years; a programme or an
+always-open scheme versus one specific call of it; calls with different partner countries.
+A shared deadline or a similar subject alone is not proof. When unsure, answer false.
+Strong evidence FOR the same call: matching titles together with the same deadline and the same total budget, or a page
+that links to the other one for more information. One website may leave out "second call" or the round from the title.
 
 {pairs}
 """
@@ -233,12 +238,25 @@ stages or years are NOT the same call.
 
 def same_call_pairs(pairs: list[tuple[dict, dict]]) -> list[bool]:
     def fmt(c):
-        return f"{c['title']} | programme: {c.get('programme') or '-'} | deadline: {c.get('deadline') or '-'} | {c.get('url')}"
+        text = " ".join((c.get("description") or c.get("summary") or "").split())[:350]
+        deadline = f"{c.get('deadline') or '-'}{' (approx.)' if c.get('deadline_is_estimate') else ''}"
+        return (f"{c['title']} | number: {c.get('external_id') or '-'} | programme: {c.get('programme') or '-'} | "
+                f"opens: {c.get('opening_date') or '-'} | deadline: {deadline} | budget: {c.get('budget_text') or '-'} | "
+                f"{c.get('url')} | {text}")
+
+    def facts(a, b):
+        found = []
+        if a.get("budget_eur") and a.get("budget_eur") == b.get("budget_eur"):
+            found.append("same total budget")
+        for x, y, names in ((a, b, "A's page links to B's page"), (b, a, "B's page links to A's page")):
+            if y.get("url") and y["url"].rstrip("/") in (x.get("documents") or ""):
+                found.append(names)
+        return f"\nFacts: {'; '.join(found)}" if found else ""
 
     verdicts = [False] * len(pairs)
     for start in range(0, len(pairs), 25):
         chunk = pairs[start : start + 25]
-        text = "\n\n".join(f"[pair={start + i}]\nA: {fmt(a)}\nB: {fmt(b)}" for i, (a, b) in enumerate(chunk))
+        text = "\n\n".join(f"[pair={start + i}]\nA: {fmt(a)}\nB: {fmt(b)}{facts(a, b)}" for i, (a, b) in enumerate(chunk))
         result = gemini_json(DUPLICATE_PROMPT.format(pairs=text), DUPLICATE_SCHEMA)
         for r in result.get("results", []):
             idx = r.get("pair")

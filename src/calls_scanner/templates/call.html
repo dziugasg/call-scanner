@@ -17,7 +17,8 @@
       <button class="btn star-btn {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}">{{ '★ Saved' if c.saved else '☆ Save' }}</button>
       {% if c.dismissed %}<button class="btn" data-action="restore">↺ Restore</button>
       {% else %}<button class="btn" data-action="dismiss">✕ Dismiss</button>{% endif %}
-      <a class="btn btn-primary" href="{{ c.url }}" target="_blank" rel="noopener">Open original ↗</a>
+      {% if sources|length > 1 %}{% for s in sources %}<a class="btn {{ 'btn-primary' if loop.first }}" href="{{ s.url }}" target="_blank" rel="noopener">{{ s.name }} ↗</a>{% endfor %}
+      {% else %}<a class="btn btn-primary" href="{{ c.url }}" target="_blank" rel="noopener">Open original ↗</a>{% endif %}
     </div>
   </div>
 
@@ -28,7 +29,7 @@
       {% if c.deadline_note %}<div class="sub">{{ c.deadline_note }}</div>{% endif %}</div>
     <div><label>Budget</label>{{ c.budget_text or (c.budget_eur|money) or '—' }}</div>
     <div><label>Per project</label>{{ c.funding_per_project or '—' }}</div>
-    <div><label>Listed on</label>{% for s in sources %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src">{{ s.name }} ↗</a>{% endfor %}</div>
+    <div><label>Listed on{% if sources|length > 1 %} {{ sources|length }} websites{% endif %}</label>{% for s in sources %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src">{{ s.name }} ↗</a>{% endfor %}</div>
   </div>
 
   {% if idea %}

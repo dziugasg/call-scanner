@@ -84,6 +84,11 @@ CREATE TABLE IF NOT EXISTS call_sources (
 CREATE INDEX IF NOT EXISTS ix_cs_call ON call_sources(call_id);
 CREATE INDEX IF NOT EXISTS ix_cs_source ON call_sources(source_id);
 
+CREATE TABLE IF NOT EXISTS call_redirects (    -- old ids of calls that were merged into another one
+  old_id INTEGER PRIMARY KEY,
+  call_id INTEGER NOT NULL REFERENCES calls(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS call_changes (
   id INTEGER PRIMARY KEY,
   call_id INTEGER NOT NULL REFERENCES calls(id) ON DELETE CASCADE,

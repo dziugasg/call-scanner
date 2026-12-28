@@ -12,7 +12,7 @@ from pathlib import Path
 from fpdf import FPDF
 from fpdf.enums import XPos, YPos
 
-from . import db
+from . import db, store
 
 FONT_CANDIDATES = [
     (os.getenv("PDF_FONT", ""), os.getenv("PDF_FONT_BOLD", "")),
@@ -128,8 +128,8 @@ class IdeaPDF(FPDF):
 
 def idea_pdf(conn, idea_id: int) -> bytes | None:
     i = conn.execute(
-        """SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.opening_date, c.budget_text,
-             c.funding_per_project, c.url AS call_url, c.external_id, s.name AS source_name
+        f"""SELECT i.*, c.title AS call_title, c.programme, c.deadline, c.opening_date, c.budget_text,
+             c.funding_per_project, c.url AS call_url, c.external_id, {store.SOURCE_NAMES} AS source_name
            FROM project_ideas i JOIN calls c ON c.id = i.call_id JOIN sources s ON s.id = c.source_id WHERE i.id = ?""",
         (idea_id,)).fetchone()
     if not i:

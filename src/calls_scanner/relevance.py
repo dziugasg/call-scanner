@@ -1,8 +1,11 @@
 """Semantic relevance: preference profile, embeddings, similarity pre-filter and LLM scoring."""
 
 import logging
+from datetime import date
 
-from . import ai
+import numpy as np
+
+from . import ai, store
 from .clients import gemini_embed
 from .db import blob_to_vec, dot, now, today, vec_to_blob
 
@@ -92,40 +95,106 @@ def update_similarity(conn, source_id: int | None = None) -> None:
     conn.commit()
 
 
-def merge_duplicates(conn, call_ids: list[int]) -> int:
-    """Merge calls listed on several websites under different titles/languages.
+DUP_SIMILARITY = 0.80  # embedding similarity from which two calls of different websites are compared
+DUP_NEIGHBOURS = 3
 
-    Candidates must share the exact deadline and come from different websites; Gemini confirms each pair
-    (embeddings alone cannot tell e.g. a Lithuanian national page from the English international call page).
-    """
-    from .store import merge_into
 
-    pairs = []
+def duplicate_pairs(conn, call_ids: list[int]) -> tuple[list[tuple], list[tuple]]:
+    """Find calls that may be the same as one of `call_ids`: (certain pairs with a reason, pairs for the AI to check)."""
+    calls = {r["id"]: r for r in conn.execute("SELECT * FROM calls")}
+    listed, urls = {}, {}
+    for r in conn.execute("SELECT call_id, source_id, canonical_url FROM call_sources"):
+        listed.setdefault(r["call_id"], set()).add(r["source_id"])
+        urls[r["canonical_url"]] = r["call_id"]
+    kinds = {r["id"]: r["kind"] for r in conn.execute("SELECT id, kind FROM sources")}
+    numbers = {i: store.call_number(c["external_id"]) for i, c in calls.items()}
+    links = {i: {urls.get(store.canonical_url(d["url"])) for d in store.loads(c["documents"], []) or [] if d.get("url")}
+             for i, c in calls.items()}
+    active = {i for i, c in calls.items()
+              if store.effective_status(c["status"], c["deadline"], c["opening_date"]) != "closed"}
+    vec_ids = [i for i in active if calls[i]["embedding"]]
+    matrix = np.stack([np.frombuffer(calls[i]["embedding"], dtype=np.float32) for i in vec_ids]) if vec_ids else None
+
+    certain, unsure, done = [], [], set()
     for cid in call_ids:
-        row = conn.execute("SELECT * FROM calls WHERE id = ?", (cid,)).fetchone()
-        if not row or not row["deadline"] or row["deadline_is_estimate"]:
+        if cid not in calls:
             continue
-        for cand in conn.execute(
-            """SELECT * FROM calls WHERE deadline = ? AND deadline_is_estimate = 0 AND source_id != ? AND id < ?
-               AND id NOT IN (SELECT call_id FROM call_sources WHERE source_id = ?)""",
-            (row["deadline"], row["source_id"], cid, row["source_id"]),
-        ).fetchall():
-            pairs.append((dict(row), dict(cand)))
-    if not pairs:
-        return 0
-    try:
-        verdicts = ai.same_call_pairs(pairs)
-    except Exception as e:  # noqa: BLE001 - de-duplication is best-effort
-        log.warning("Duplicate check failed: %s", e)
-        return 0
-    merged: set[int] = set()
-    for (new, existing), same in zip(pairs, verdicts):
-        if same and new["id"] not in merged and existing["id"] not in merged:
-            log.info("Merging duplicate %r into %r", new["title"], existing["title"])
-            merge_into(conn, new["id"], existing["id"], "same call (AI-confirmed)")
-            merged.add(new["id"])
+        a = calls[cid]
+        near = set()
+        if matrix is not None and cid in active and a["embedding"]:
+            sims = matrix @ np.frombuffer(a["embedding"], dtype=np.float32)
+            ranked = [vec_ids[k] for k in np.argsort(-sims) if sims[k] >= DUP_SIMILARITY]
+            near = set([i for i in ranked if not listed.get(i, set()) & listed.get(cid, set())][:DUP_NEIGHBOURS])
+        for oid, b in calls.items():
+            pair = (min(cid, oid), max(cid, oid))
+            if oid == cid or pair in done:
+                continue
+            if numbers[cid] and numbers[cid] == numbers[oid]:
+                certain.append((a, b, f"same call number {numbers[cid]}"))
+            elif not (cid in active and oid in active) or (numbers[cid] and numbers[oid]):
+                continue  # finished, or two different call numbers
+            elif listed.get(cid, set()) & listed.get(oid, set()):
+                # Same website: only an entry without a page of its own that later got one.
+                old = a if "#" in a["canonical_url"] else b
+                if not (a["title_key"] == b["title_key"] and kinds[old["source_id"]] != "eu_portal"
+                        and "#" in old["canonical_url"] and old["removed_from_source"]):
+                    continue
+                certain.append((a, b, "same website and title"))
+            elif oid in links[cid] or cid in links[oid] or oid in near or _same_deadline(a, b):
+                unsure.append((a, b))
+            else:
+                continue
+            done.add(pair)
+    return certain, unsure
+
+
+def _same_deadline(a, b) -> bool:
+    if not a["deadline"] or not b["deadline"]:
+        return False
+    slack = 3 if a["deadline_is_estimate"] or b["deadline_is_estimate"] else 0  # countdowns are off by a day or so
+    return abs((date.fromisoformat(a["deadline"]) - date.fromisoformat(b["deadline"])).days) <= slack
+
+
+def current_id(conn, call_id: int) -> int:
+    """The id a call has now, following merges."""
+    if conn.execute("SELECT 1 FROM calls WHERE id = ?", (call_id,)).fetchone():
+        return call_id
+    row = conn.execute("SELECT call_id FROM call_redirects WHERE old_id = ?", (call_id,)).fetchone()
+    return row["call_id"] if row else call_id
+
+
+def merge_duplicates(conn, call_ids: list[int]) -> int:
+    """Merge calls that several websites list under different titles or languages.
+
+    The same official call number is proof enough. Pairs that link to each other, share a deadline or read alike
+    are confirmed by Gemini (similarity alone cannot tell two calls of one programme apart).
+    """
+    certain, unsure = duplicate_pairs(conn, call_ids)
+    if unsure:
+        try:
+            verdicts = ai.same_call_pairs([(dict(a), dict(b)) for a, b in unsure])
+            certain += [(a, b, "same call (AI-confirmed)") for (a, b), same in zip(unsure, verdicts) if same]
+        except Exception as e:  # noqa: BLE001 - de-duplication is best-effort
+            log.warning("Duplicate check failed: %s", e)
+    merged = 0
+    for a, b, reason in certain:
+        ids = {current_id(conn, a["id"]), current_id(conn, b["id"])}  # an earlier merge may have replaced either
+        if len(ids) < 2:
+            continue
+        keep, dup = sorted((conn.execute("SELECT * FROM calls WHERE id = ?", (i,)).fetchone() for i in ids),
+                           key=lambda c: _keep_order(conn, c))
+        log.info("Merging duplicate %r into %r (%s)", dup["title"], keep["title"], reason)
+        store.merge_into(conn, dup["id"], keep["id"], reason)
+        merged += 1
     conn.commit()
-    return len(merged)
+    return merged
+
+
+def _keep_order(conn, c) -> tuple:
+    """Sort key: the call to keep is listed now, saved, has a project idea, knows the most, and is the oldest."""
+    has_idea = conn.execute("SELECT 1 FROM project_ideas WHERE call_id = ?", (c["id"],)).fetchone()
+    known = sum(c[f] not in (None, "") for f in (*store.MERGE_FILL, "deadline")) - c["deadline_is_estimate"]
+    return c["removed_from_source"], -c["saved"], -bool(has_idea), -known, c["id"]
 
 
 def score_calls(conn, call_ids: list[int]) -> int:

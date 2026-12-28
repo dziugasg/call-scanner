@@ -206,6 +206,8 @@ def refresh_call(call_id: int) -> None:
             eu_portal.refresh_details(conn, [call])
         else:
             first, _ = web.fetch_detail(conn, call, Stats())
+            if first and relevance.merge_duplicates(conn, [call_id]):
+                call_id = relevance.current_id(conn, call_id)
             if first and relevance.has_profile(relevance.get_prefs(conn)):
                 conn.execute("UPDATE calls SET embedding = NULL WHERE id = ?", (call_id,))
                 relevance.embed_missing(conn, source["id"])

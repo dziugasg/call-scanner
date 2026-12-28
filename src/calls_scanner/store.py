@@ -42,6 +42,15 @@ def title_key(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", t).strip()
 
 
+CALL_NUMBER = re.compile(r"(?<![\w-])\d{2}-\d{3}-[A-Z](?![\w-])")
+
+
+def call_number(text: str | None) -> str | None:
+    """The official number of a Lithuanian EU-funds call (e.g. 02-131-K), if the text names exactly one."""
+    found = set(CALL_NUMBER.findall(text or ""))
+    return found.pop() if len(found) == 1 else None
+
+
 def text_hash(text: str) -> str:
     return hashlib.sha256((text or "").encode()).hexdigest()[:16]
 
@@ -230,12 +239,16 @@ def upsert_listing_item(conn, source: sqlite3.Row, item: dict, canon: str) -> tu
         if new != current:
             updates[f] = new
             changes.append((f, current, new))
+    if (existing["status"] == "closed" and "deadline" in updates and updates["deadline"] >= today()
+            and snapshot["status"] in ("open", "forthcoming")):
+        updates["status"] = snapshot["status"]  # closed when a cut-off passed, but there is a next one
     if "budget_eur" in updates and item.get("budget_text"):
         updates["budget_text"] = item["budget_text"]
     if "title" in updates:
         updates["title_key"] = title_key(updates["title"])
     if "deadline" in updates:
         updates["deadline_is_estimate"] = int(snapshot["deadline_is_estimate"])
+        updates["deadline_note"] = item.get("deadline_note")  # the old note describes the old dates
     extra["listing"] = snapshot
     updates.update(listing_hash=new_hash, extra=dumps(extra))
     if existing["detail_fetched_at"]:
@@ -294,6 +307,7 @@ def apply_detail(conn, call: sqlite3.Row, detail: dict, content_hash: str) -> li
         updates["status"] = d["status"]
     if "deadline" in updates:
         updates["deadline_is_estimate"] = 0
+        updates["deadline_note"] = d.get("deadline_note")  # the old note describes the old dates
     if d.get("title") and title_key(d["title"]) != call["title_key"]:
         changes.append(("title", call["title"], d["title"]))
         updates.update(title=d["title"], title_key=title_key(d["title"]))
@@ -328,7 +342,39 @@ def apply_detail(conn, call: sqlite3.Row, detail: dict, content_hash: str) -> li
     return changes
 
 
+# All websites a call `c` is listed on, for queries that show the source: "ES investicijos + Inovacijų agentūra"
+SOURCE_NAMES = """COALESCE((SELECT group_concat(name, ' + ') FROM (SELECT DISTINCT src.name FROM call_sources cs
+    JOIN sources src ON src.id = cs.source_id WHERE cs.call_id = c.id ORDER BY src.id != c.source_id, cs.id)), s.name)"""
+
+MERGE_FILL = ("external_id", "programme", "summary", "description", "opening_date", "deadline_note", "budget_text",
+              "budget_eur", "funding_per_project", "eligibility", "keywords")
+
+
 def merge_into(conn, duplicate_id: int, keep_id: int, reason: str) -> None:
-    """Fold a newly-inserted duplicate call into an existing one."""
+    """Fold a duplicate call into another one: all its websites, details, marks and project idea move along."""
+    dup = conn.execute("SELECT * FROM calls WHERE id = ?", (duplicate_id,)).fetchone()
+    keep = conn.execute("SELECT * FROM calls WHERE id = ?", (keep_id,)).fetchone()
+    updates = {f: dup[f] for f in MERGE_FILL if dup[f] not in (None, "") and keep[f] in (None, "")}
+    if dup["deadline"] and (not keep["deadline"] or (keep["deadline_is_estimate"] and not dup["deadline_is_estimate"])):
+        updates.update(deadline=dup["deadline"], deadline_is_estimate=dup["deadline_is_estimate"])
+    if not loads(keep["documents"], []) and loads(dup["documents"], []):
+        updates["documents"] = dup["documents"]
+    saved = int(keep["saved"] or dup["saved"])
+    updates.update(
+        saved=saved,
+        dismissed=int(not saved and (keep["dismissed"] or dup["dismissed"])),
+        seen=max(keep["seen"], dup["seen"]),
+        removed_from_source=min(keep["removed_from_source"], dup["removed_from_source"]),
+        first_seen_at=min(keep["first_seen_at"], dup["first_seen_at"]),
+    )
+    _update(conn, keep_id, updates)
     conn.execute("UPDATE call_sources SET call_id = ?, match_reason = ? WHERE call_id = ?", (keep_id, reason, duplicate_id))
+    conn.execute("UPDATE call_changes SET call_id = ? WHERE call_id = ?", (keep_id, duplicate_id))
+    conn.execute("UPDATE notifications SET call_id = ? WHERE call_id = ?", (keep_id, duplicate_id))
+    if conn.execute("SELECT 1 FROM project_ideas WHERE call_id = ? AND saved = 1", (duplicate_id,)).fetchone():
+        conn.execute("DELETE FROM project_ideas WHERE call_id = ? AND saved = 0", (keep_id,))
+    for table in ("project_ideas", "idea_screens"):  # one per call: only moves if the kept call has none
+        conn.execute(f"UPDATE OR IGNORE {table} SET call_id = ? WHERE call_id = ?", (keep_id, duplicate_id))
+    conn.execute("UPDATE call_redirects SET call_id = ? WHERE call_id = ?", (keep_id, duplicate_id))
+    conn.execute("INSERT OR REPLACE INTO call_redirects (old_id, call_id) VALUES (?, ?)", (duplicate_id, keep_id))
     conn.execute("DELETE FROM calls WHERE id = ?", (duplicate_id,))
