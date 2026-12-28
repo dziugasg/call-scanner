@@ -113,6 +113,14 @@ tbody tr:hover { background: #fafbff; }
 .c-num { text-align: right; width: 80px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .c-date { width: 100px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .c-status { width: 96px; }
+.calls .c-title { width: 45%; }
+.c-proj { width: 96px; }
+.c-rate { width: 78px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.c-msi { width: 62px; white-space: nowrap; }
+.msi { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 9px; }
+.msi-yes { background: #fef3c7; color: #92400e; }
+.msi-no { background: #eef1f5; color: #475467; }
+@media (max-width: 1320px) { .c-opens { display: none; } }
 .c-title .title, td .title { color: var(--text); font-weight: 550; }
 .c-title .title:hover { color: var(--accent); }
 .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
@@ -153,7 +161,7 @@ tr.disabled { opacity: .55; }
 .detail-head .sub { font-size: 13px; margin-top: 6px; }
 .detail-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .star-btn.on { color: #b07d00; border-color: #f5d36b; background: #fffaeb; }
-.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border);
+.facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border: 1px solid var(--border);
   border-radius: var(--radius); overflow: hidden; margin-bottom: 14px; }
 .facts > div { background: var(--panel); padding: 10px 14px; }
 .facts label { display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 2px; }
@@ -213,7 +221,7 @@ table.runs th { position: static; }
 .notes .when { white-space: nowrap; font-size: 12px; }
 
 @media (max-width: 900px) {
-  .c-source, .c-date:nth-of-type(6), th.c-source { display: none; }
+  .c-source, .c-opens, .c-rate, th.c-source { display: none; }
   .facts { grid-template-columns: 1fr 1fr; }
   .detail-head { flex-direction: column; }
   .topbar { gap: 12px; padding: 0 12px; overflow-x: auto; }

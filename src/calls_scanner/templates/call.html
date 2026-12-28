@@ -28,7 +28,10 @@
     <div><label>Deadline</label>{{ c.deadline|d or '—' }}{% if c.deadline and st != 'closed' %} <span class="{{ c.deadline|urgency }}">({{ c.deadline|days_left }})</span>{% endif %}
       {% if c.deadline_note %}<div class="sub">{{ c.deadline_note }}</div>{% endif %}</div>
     <div><label>Budget</label>{{ c.budget_text or (c.budget_eur|money) or '—' }}</div>
-    <div><label>Per project</label>{{ c.funding_per_project or '—' }}</div>
+    {% set t = c|terms %}
+    <div><label>Per project</label>{% if t|per_project %}{{ t|per_project }}{{ ' (Lithuanian part)' if t.project_basis == 'lithuanian_part' else ' (per partner)' if t.project_basis == 'participant' }}{% if c.funding_per_project or t.project_note %}<div class="sub">{{ c.funding_per_project or t.project_note }}</div>{% endif %}{% else %}{{ c.funding_per_project or '—' }}{% endif %}</div>
+    <div><label>Funding rate for a Lithuanian SME</label>{{ 'SMEs not eligible' if t.sme == 'not_eligible' else (t|sme_rate or '—') }}{% if t.sme_note %}<div class="sub">{{ t.sme_note }}</div>{% endif %}</div>
+    <div><label>Research institution (MSI) required</label>{{ {'yes': 'Yes', 'or_similar': 'Yes, or a similar public institution', 'no': 'No'}.get(t.msi, '—') }}{% if t.msi_note %}<div class="sub">{{ t.msi_note }}</div>{% endif %}</div>
     <div><label>Listed on{% if sources|length > 1 %} {{ sources|length }} websites{% endif %}</label>{% for s in sources %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src">{{ s.name }} ↗</a>{% endfor %}</div>
   </div>
 

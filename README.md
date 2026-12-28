@@ -11,6 +11,7 @@ publications of chosen researchers from their profile links.
 | Monitor | Every source is scanned automatically (default every 4 days) by a background scheduler inside the server process, whether or not the dashboard is open. | built-in scheduler |
 | Fetch | Website listing pages are fetched live (JavaScript rendered, cookie banners removed). The EU Funding & Tenders portal is read through its official public search API instead (free, structured). | Firecrawl, EU SEDIA API |
 | Extract | The AI reads each listing page and returns every call: title, programme, URL, opening date, deadline, status, budget. For relevant or saved calls it also opens the call's own page and extracts description, eligibility, funding per project and documents. Text stays in the original language. | Gemini (`gemini-3.5-flash`) |
+| Funding terms | Reads budget per project, the funding rate for a Lithuanian SME and whether a research or higher-education institution (MSI) must take part. Shown as columns in the list; hover for the reason, "—" means not stated. EU calls use the standard rate of their action type. | Gemini |
 | De-duplicate | One call listed on several websites becomes one entry ("Listed on: LMT, Eureka"): same URL, same title or same official call number. Pairs that link to each other, share a deadline or read alike are checked by AI, which also matches Lithuanian and English versions of a call. | Gemini |
 | Rank | Calls are embedded and compared with your interests (semantic pre-filter), then the AI scores fit from 0 to 100 with a one-line reason. Changing your interests reassesses every call. | Gemini embeddings + LLM |
 | Track changes | Deadlines, dates, status, budget, eligibility and documents are compared between scans. Changes are stored as history, marked UPDATED, and saved calls raise a notification. Free-text fields only count as changed when the AI flags a material change, so rewording is ignored. | |
@@ -124,6 +125,7 @@ src/calls_scanner/
   scanner.py        scan orchestration, job queue, scheduler
   sources/web.py    generic website source (Firecrawl + AI extraction)
   sources/eu_portal.py  EU Funding & Tenders portal source (public API)
+  terms.py          budget per project, SME funding rate, MSI required
   ai.py             prompts and schemas: listing / detail extraction, relevance, duplicates
   relevance.py      interests profile, embeddings, scoring, de-duplication
   store.py          matching, change tracking, notifications

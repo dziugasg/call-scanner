@@ -294,6 +294,12 @@ def _topic_details(url: str) -> dict | None:
         return None
 
 
+def _action_type(t: dict) -> str | None:
+    """E.g. "HORIZON-IA HORIZON Innovation Actions": decides the funding rate."""
+    names = {(y.get("typeOfAction") or "").strip() for a in t.get("actions") or [] for y in a.get("types") or []}
+    return "; ".join(sorted(names - {""})) or None
+
+
 def _parse_details(t: dict, identifier: str) -> dict:
     out = {"description": html_to_text(t.get("description"), 5000), "eligibility": html_to_text(t.get("conditions"), 2500)}
     budget_total, mins, maxs, grants = 0.0, [], [], 0
@@ -352,6 +358,9 @@ def refresh_details(conn, calls: list) -> int:
         if not t:
             continue
         detail = _parse_details(t, extra.get("identifier", ""))
+        action_type = _action_type(t)
+        if action_type and extra.get("action_type") != action_type:
+            conn.execute("UPDATE calls SET extra = ? WHERE id = ?", (dumps({**extra, "action_type": action_type}), call["id"]))
         content_hash = store.text_hash(dumps(detail))
         if call["detail_hash"] == content_hash:
             conn.execute("UPDATE calls SET detail_fetched_at = ?, needs_detail = 0 WHERE id = ?", (now(), call["id"]))

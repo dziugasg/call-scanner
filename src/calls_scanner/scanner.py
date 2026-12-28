@@ -8,7 +8,7 @@ import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import config, relevance, store
+from . import config, relevance, store, terms
 from .clients import wait_online
 from .db import connect, now, today
 from .sources import eu_portal, web
@@ -160,6 +160,13 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
             relevance.update_similarity(conn, source["id"])
             relevance.score_calls(conn, rescore)
 
+    if source["kind"] == "eu_portal":
+        # The portal's details are free: read them for every topic once (funding per project, action type).
+        eu_portal.refresh_details(conn, conn.execute(
+            """SELECT * FROM calls WHERE source_id = ? AND removed_from_source = 0 AND COALESCE(status, '') != 'closed'
+               AND (detail_fetched_at IS NULL OR json_extract(extra, '$.action_type') IS NULL)""", (source["id"],)).fetchall())
+    terms.update(conn, source["id"])
+
     if notify_new and profile and stats.new_ids:
         threshold = relevance.get_prefs(conn)["min_relevance"]
         ids = ",".join(str(int(i)) for i in stats.new_ids)
@@ -213,6 +220,7 @@ def refresh_call(call_id: int) -> None:
                 relevance.embed_missing(conn, source["id"])
                 relevance.update_similarity(conn, source["id"])
         relevance.score_calls(conn, [call_id])
+        terms.update(conn, source["id"])
     finally:
         conn.close()
 

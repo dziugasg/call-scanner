@@ -57,8 +57,11 @@
       <th class="c-score" title="AI relevance 0–100">Fit</th>
       <th>Call</th>
       <th class="c-source">Website</th>
-      <th class="c-num">Budget</th>
-      <th class="c-date">Opens</th>
+      <th class="c-num" title="Budget of the whole call">Budget</th>
+      <th class="c-num c-proj" title="Funding one project can get">Per project</th>
+      <th class="c-rate" title="Funding intensity: share of eligible costs covered for a Lithuanian small or medium-sized company">SME rate</th>
+      <th class="c-msi" title="Must a research or higher-education institution (MSI, mokslo ir studijų institucija) take part?&#10;Yes* = an MSI or a similar public institution, e.g. a hospital">MSI req.</th>
+      <th class="c-date c-opens">Opens</th>
       <th class="c-date">Deadline</th>
       <th class="c-status">Status</th>
       <th class="c-act"></th>
@@ -82,7 +85,11 @@
         {% for s in call_sources.get(c.id, []) %}<a href="{{ s.url }}" target="_blank" rel="noopener" class="src" title="Open on {{ s.name }}">{{ s.short }} ↗</a>{% endfor %}
       </td>
       <td class="c-num">{{ c.budget_eur|money or '' }}</td>
-      <td class="c-date">{{ c.opening_date|d }}</td>
+      {% set t = c|terms %}
+      <td class="c-num c-proj" title="{{ t.project_note or 'Not stated' }}">{{ t|per_project or '—' }}{% if t.project_basis == 'lithuanian_part' %}<div class="sub">LT part</div>{% elif t.project_basis == 'participant' %}<div class="sub">per partner</div>{% endif %}</td>
+      <td class="c-rate" title="{{ t.sme_note or 'Not stated' }}">{% if t.sme == 'not_eligible' %}<span class="muted">not eligible</span>{% else %}{{ t|sme_rate or '—' }}{% endif %}</td>
+      <td class="c-msi" title="{{ t.msi_note or 'Not stated' }}">{% if t.msi %}<span class="msi msi-{{ 'no' if t.msi == 'no' else 'yes' }}">{{ {'yes': 'Yes', 'or_similar': 'Yes*'}.get(t.msi, 'No') }}</span>{% else %}—{% endif %}</td>
+      <td class="c-date c-opens">{{ c.opening_date|d }}</td>
       <td class="c-date">{{ c.deadline|d }}{% if c.deadline_is_estimate %}<span class="muted" title="Estimated from a countdown"> ~</span>{% endif %}
         {% if c.deadline and st != 'closed' %}<div class="sub {{ c.deadline|urgency }}">{{ c.deadline|days_left }}</div>{% elif not c.deadline and c.deadline_note %}<div class="sub">{{ c.deadline_note|truncate(30) }}</div>{% endif %}
       </td>

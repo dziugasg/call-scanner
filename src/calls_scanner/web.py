@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from . import config, db, publications, relevance, scanner, store
+from . import config, db, publications, relevance, scanner, store, terms
 from .clients import firecrawl_credits_all
 
 log = logging.getLogger(__name__)
@@ -130,6 +130,19 @@ def _money(value) -> str:
     return f"€{v:.0f}"
 
 
+def _per_project(t: dict) -> str:
+    lo, hi = _money(t.get("project_min")), _money(t.get("project_max"))
+    if lo and hi:
+        return lo if lo == hi else f"{lo}–{hi.removeprefix('€')}"
+    return f"up to {hi}" if hi else f"from {lo}" if lo else ""
+
+
+def _sme_rate(t: dict) -> str:
+    if t.get("sme") != "rate":
+        return ""
+    return f"{t['sme_min']:g}%" if t["sme_min"] == t["sme_max"] else f"{t['sme_min']:g}–{t['sme_max']:g}%"
+
+
 def _score_pill(score, reason=None, large=False) -> Markup:
     if score is None:
         return Markup('<span class="score score-none" title="Not scored">–</span>')
@@ -167,7 +180,7 @@ def _initials(name: str) -> str:
 
 templates.env.filters.update(
     pubdate=_pubdate, initials=_initials, fromjson=lambda v: json.loads(v) if v else [],
-    d=_d, dt=_dt, ago=_ago, days_left=_days_left, urgency=_urgency, money=_money,
+    d=_d, dt=_dt, ago=_ago, days_left=_days_left, urgency=_urgency, money=_money, terms=terms.load, per_project=_per_project, sme_rate=_sme_rate,
     score_pill=_score_pill, status=_status, nl=_nl,
 )
 
