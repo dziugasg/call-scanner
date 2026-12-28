@@ -51,6 +51,10 @@
 </div>
 
 {% if rows %}
+<div id="color-menu" role="group" aria-label="Line colour" hidden>
+  {% for name in colors %}<button type="button" class="swatch" data-color="{{ name }}" title="{{ name|capitalize }}" aria-label="{{ name|capitalize }}"></button>{% endfor %}
+  <button type="button" class="swatch swatch-none" data-color="" title="No colour" aria-label="No colour">✕</button>
+</div>
 <table class="calls{{ ' sortable' if f.sort == 'manual' }}">
   <thead>
     <tr>
@@ -72,9 +76,9 @@
   <tbody>
   {% for c in rows %}
     {% set st = c|status %}
-    <tr data-id="{{ c.id }}" class="{{ 'dismissed' if c.dismissed }}">
+    <tr data-id="{{ c.id }}" class="{{ 'dismissed' if c.dismissed }}"{% if c.color %} data-color="{{ c.color }}"{% endif %}>
       {% if f.sort == 'manual' %}<td class="c-drag"><button class="drag" type="button" title="Drag to reorder (or use the ↑ ↓ keys)" aria-label="Reorder {{ c.title|truncate(60) }}">⠿</button></td>{% endif %}
-      <td class="c-star"><button class="star {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}" title="Save">★</button></td>
+      <td class="c-star"><button class="star {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}" title="Save">★</button><button class="color-btn" type="button" title="Line colour" aria-label="Line colour of {{ c.title|truncate(60) }}" aria-haspopup="true"></button></td>
       <td class="c-score">{{ c.relevance_score|score_pill(c.relevance_reason) }}</td>
       <td class="c-title">
         <a href="/calls/{{ c.id }}" class="title">{{ c.title }}</a>

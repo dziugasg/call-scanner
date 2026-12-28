@@ -113,6 +113,27 @@ tbody tr:hover { background: #fafbff; }
 .drag { border: 0; background: none; padding: 1px 4px; font-size: 16px; line-height: 1.2; color: #98a2b3; cursor: grab;
   touch-action: none; border-radius: 4px; }
 .drag:hover, .drag:focus-visible { color: var(--text); background: var(--accent-soft); }
+/* line colours */
+[data-color=green]  { --row: #dcf5e5; --dot: #32b56b; }
+[data-color=yellow] { --row: #fdf6c8; --dot: #e8c51c; }
+[data-color=orange] { --row: #ffe8d1; --dot: #f58f3a; }
+[data-color=red]    { --row: #fde0de; --dot: #e5534b; }
+[data-color=purple] { --row: #ece4fb; --dot: #9166e0; }
+[data-color=blue]   { --row: #dcebfd; --dot: #3f8ae8; }
+[data-color=gray]   { --row: #e6e9ee; --dot: #8590a2; }
+.calls tbody tr[data-color] { background: var(--row); }
+.calls tbody tr[data-color] td:first-child { box-shadow: inset 4px 0 0 var(--dot); }
+.color-btn { display: block; width: 22px; height: 22px; margin: 3px auto 0; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; }
+.color-btn::before { content: ""; display: block; width: 12px; height: 12px; margin: auto; border: 1.5px solid #c3c9d3; border-radius: 50%; }
+tr[data-color] .color-btn::before { background: var(--dot); border-color: var(--dot); }
+.color-btn:hover, .color-btn[aria-expanded=true] { background: rgba(16, 24, 40, .08); }
+#color-menu { position: absolute; z-index: 20; display: flex; gap: 6px; padding: 7px; background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: 8px; box-shadow: 0 6px 20px rgba(16, 24, 40, .16); }
+#color-menu[hidden] { display: none; }
+.swatch { width: 24px; height: 24px; padding: 0; border: 2px solid transparent; border-radius: 50%; background: var(--dot); cursor: pointer; }
+.swatch:hover { transform: scale(1.12); }
+.swatch.on { border-color: var(--text); }
+.swatch-none { background: var(--panel); border: 1px solid var(--border-strong); color: var(--muted); font-size: 11px; line-height: 1; }
 tr.dragging td { background: var(--accent-soft); border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
 body.is-dragging, body.is-dragging .drag { cursor: grabbing; user-select: none; -webkit-user-select: none; }
 .c-source { width: 120px; }

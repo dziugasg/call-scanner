@@ -219,6 +219,7 @@ SORTS = {
 # The user's own order first; calls they have not placed follow by relevance.
 SORTS["manual"] = f"c.manual_rank IS NULL, c.manual_rank, {SORTS['relevance']}, c.id"
 PAGE_SIZE = 100
+COLORS = ["green", "yellow", "orange", "red", "purple", "blue", "gray"]  # styled in style.css
 
 
 def _since(days: int) -> str:
@@ -315,7 +316,7 @@ def calls_page(request: Request, view: str = "", q: str = "", source: str = "", 
     page_html = render(
         request, "calls.html", "calls", rows=rows, total=total, counts=counts, views=VIEWS, f=f, link=link,
         page=page, offset=offset, sources=sources, call_sources=call_sources, has_profile=has_profile,
-        threshold=threshold, new_since=_since(NEW_DAYS), last_scan=last_scan,
+        colors=COLORS, threshold=threshold, new_since=_since(NEW_DAYS), last_scan=last_scan,
     )
     if chosen:
         if sort == "manual":
@@ -380,6 +381,15 @@ def move_call(call_id: int, after: int | None = None, before: int | None = None)
         conn.executemany("UPDATE calls SET manual_rank = ? WHERE id = ?",
                          [(n, i) for n, i in enumerate(order[:max(placed, pos + 1)], 1)])
     return {"ok": True}
+
+
+@app.post("/api/calls/{call_id}/color")
+def color_call(call_id: int, value: str = ""):
+    if value and value not in COLORS:
+        return JSONResponse({"ok": False, "error": "unknown color"}, 400)
+    with db.session() as conn:
+        n = conn.execute("UPDATE calls SET color = ? WHERE id = ?", (value or None, call_id)).rowcount
+    return {"ok": True} if n else JSONResponse({"ok": False, "error": "unknown call"}, 404)
 
 
 @app.post("/api/calls/{call_id}/{action}")

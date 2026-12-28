@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{% block title %}Calls{% endblock %} · Calls Scanner</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=20">
+  <link rel="stylesheet" href="{{ url_for('static', path='style.css') }}?v=22">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', path='icons/favicon-32x32.png') }}">
   <link rel="icon" type="image/png" sizes="16x16" href="{{ url_for('static', path='icons/favicon-16x16.png') }}">
@@ -42,6 +42,6 @@
   {% if flash %}<div class="flash">{{ flash }}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>
-<script src="{{ url_for('static', path='app.js') }}?v=6"></script>
+<script src="{{ url_for('static', path='app.js') }}?v=8"></script>
 </body>
 </html>

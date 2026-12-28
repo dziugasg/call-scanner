@@ -15,6 +15,7 @@ publications of chosen researchers from their profile links.
 | De-duplicate | One call listed on several websites becomes one entry ("Listed on: LMT, Eureka"): same URL, same title or same official call number. Pairs that link to each other, share a deadline or read alike are checked by AI, which also matches Lithuanian and English versions of a call. | Gemini |
 | Rank | Calls are embedded and compared with your interests (semantic pre-filter), then the AI scores fit from 0 to 100 with a one-line reason. Changing your interests reassesses every call. | Gemini embeddings + LLM |
 | Own order | Sort "Manual drag and drop": drag calls by the ⠿ handle (or ↑ ↓ keys). One saved order for all tabs; calls not placed yet follow by relevance. | |
+| Line colours | The ○ under a call's star gives its line a colour, in any sorting or tab. | |
 | Track changes | Deadlines, dates, status, budget, eligibility and documents are compared between scans. Changes are stored as history, marked UPDATED, and saved calls raise a notification. Free-text fields only count as changed when the AI flags a material change, so rewording is ignored. | |
 | Notify | In-dashboard notifications for new relevant calls, changes to saved calls and scan errors. | |
 

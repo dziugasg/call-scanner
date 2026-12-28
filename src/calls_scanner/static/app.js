@@ -41,6 +41,49 @@
     }
   });
 
+  // Line colours: a small menu next to the row's colour dot.
+  const menu = document.getElementById("color-menu");
+  if (menu) {
+    let owner = null; // the dot whose menu is open
+    const close = (refocus) => {
+      if (!owner) return;
+      owner.removeAttribute("aria-expanded");
+      if (refocus) owner.focus();
+      owner = null;
+      menu.hidden = true;
+    };
+    const paint = (row, color) => { if (color) row.dataset.color = color; else delete row.dataset.color; };
+    document.addEventListener("click", async (e) => {
+      const btn = e.target.closest(".color-btn"), swatch = e.target.closest("#color-menu .swatch");
+      if (swatch && owner) {
+        const row = owner.closest("tr"), before = row.dataset.color || "", color = swatch.dataset.color;
+        close(true);
+        paint(row, color);
+        try {
+          await post(`/api/calls/${row.dataset.id}/color?value=${color}`);
+        } catch (err) {
+          paint(row, before);
+          alert("The colour was not saved. " + err.message);
+        }
+      } else if (btn && btn !== owner) {
+        close();
+        owner = btn;
+        btn.setAttribute("aria-expanded", "true");
+        const now = btn.closest("tr").dataset.color || "";
+        menu.querySelectorAll(".swatch").forEach((s) => s.classList.toggle("on", !!now && s.dataset.color === now));
+        menu.hidden = false;
+        const b = btn.getBoundingClientRect();
+        const below = b.bottom + 4 + menu.offsetHeight < window.innerHeight;
+        menu.style.left = b.left + window.scrollX + "px";
+        menu.style.top = (below ? b.bottom + 4 : b.top - 4 - menu.offsetHeight) + window.scrollY + "px";
+        (menu.querySelector(".on") || menu.querySelector(".swatch")).focus({ preventScroll: true });
+      } else if (!e.target.closest("#color-menu")) {
+        close();
+      }
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") close(true); });
+  }
+
   // Manual order: drag a row by its handle (mouse or touch), or move it with the arrow keys.
   const list = document.querySelector("table.sortable tbody");
   if (list) {
