@@ -722,9 +722,17 @@ def scientists_manage(request: Request):
         month_credits = conn.execute(
             "SELECT COALESCE(SUM(credits), 0) FROM scan_runs WHERE profile_id IS NOT NULL AND started_at >= ?",
             (_since(30),)).fetchone()[0]
+        interval = conn.execute("SELECT publication_interval_hours FROM preferences WHERE id = 1").fetchone()[0]
     return render(request, "scientists_manage.html", "scientists", scientists=scientists, profiles=profiles, runs=runs,
-                  month_credits=month_credits, kinds=publications.KIND_LABELS,
-                  default_interval=config.DEFAULT_SCAN_INTERVAL_HOURS)
+                  month_credits=month_credits, kinds=publications.KIND_LABELS, interval=interval)
+
+
+@app.post("/scientists/interval")
+def set_scientists_interval(interval: int = Form(...)):
+    hours = min(max(1, interval), 8760)
+    with db.session() as conn:
+        conn.execute("UPDATE preferences SET publication_interval_hours = ? WHERE id = 1", (hours,))
+    return RedirectResponse(f"/scientists/manage?msg=All+scientists+are+now+scanned+every+{hours}+hours", 303)
 
 
 def _add_links(conn, scientist_id: int, text: str) -> int:
@@ -740,14 +748,13 @@ def _add_links(conn, scientist_id: int, text: str) -> int:
 
 
 @app.post("/scientists")
-def add_scientist(name: str = Form(...), affiliation: str = Form(""), links: str = Form(""),
-                  interval: int = Form(96)):
+def add_scientist(name: str = Form(...), affiliation: str = Form(""), links: str = Form("")):
     if not name.strip():
         return RedirectResponse("/scientists/manage?msg=Please+enter+a+name", 303)
     with db.session() as conn:
         sid = conn.execute(
-            "INSERT INTO scientists (name, affiliation, scan_interval_hours, created_at) VALUES (?,?,?,?)",
-            (name.strip(), affiliation.strip() or None, max(1, interval), db.now())).lastrowid
+            "INSERT INTO scientists (name, affiliation, created_at) VALUES (?,?,?)",
+            (name.strip(), affiliation.strip() or None, db.now())).lastrowid
         n = _add_links(conn, sid, links)
     if n:
         scanner.enqueue("scan_scientist", sid)
@@ -755,10 +762,10 @@ def add_scientist(name: str = Form(...), affiliation: str = Form(""), links: str
 
 
 @app.post("/scientists/{scientist_id}/edit")
-def edit_scientist(scientist_id: int, name: str = Form(...), affiliation: str = Form(""), interval: int = Form(96)):
+def edit_scientist(scientist_id: int, name: str = Form(...), affiliation: str = Form("")):
     with db.session() as conn:
-        conn.execute("UPDATE scientists SET name = ?, affiliation = ?, scan_interval_hours = ? WHERE id = ?",
-                     (name.strip(), affiliation.strip() or None, max(1, interval), scientist_id))
+        conn.execute("UPDATE scientists SET name = ?, affiliation = ? WHERE id = ?",
+                     (name.strip(), affiliation.strip() or None, scientist_id))
     return RedirectResponse("/scientists/manage?msg=Saved", 303)
 
 

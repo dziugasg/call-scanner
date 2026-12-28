@@ -347,6 +347,9 @@ def due_sources(table: str = "sources") -> list[int]:
     try:
         out = []
         t = datetime.now(timezone.utc)
+        shared = None  # scientists have one scan frequency, funding sources each have their own
+        if table == "scientists":
+            shared = conn.execute("SELECT publication_interval_hours FROM preferences WHERE id = 1").fetchone()[0]
         for s in conn.execute(f"SELECT * FROM {table} WHERE enabled = 1").fetchall():
             if s["status"] in ("running", "queued"):
                 continue
@@ -354,7 +357,7 @@ def due_sources(table: str = "sources") -> list[int]:
                 out.append(s["id"])
                 continue
             last = datetime.fromisoformat(s["last_scan_at"])
-            wait = timedelta(hours=6) if s["status"] == "error" else timedelta(hours=s["scan_interval_hours"])
+            wait = timedelta(hours=6) if s["status"] == "error" else timedelta(hours=shared or s["scan_interval_hours"])
             if t - last >= wait:
                 out.append(s["id"])
         return out

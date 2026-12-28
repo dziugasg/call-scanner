@@ -49,7 +49,7 @@ scientists named in an author list are credited even if the paper was found on a
 publication with one broad research field (fixed list) and 2–3 topic tags, reusing existing tags so they stay
 consistent; both are clickable filters. The first scan of
 a link marks only papers from the last ~6 weeks as NEW; later scans mark everything newly found as NEW and raise one
-notification per scientist. Scientists are scanned every 4 days by default (three ResearchGate links ≈ 25 credits/month).
+notification per scientist. All scientists share one scan frequency, every 120 hours by default (each ResearchGate link ≈ 6 credits/month); change it on the Manage page.
 
 ## Project ideas
 

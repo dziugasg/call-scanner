@@ -146,7 +146,6 @@ CREATE TABLE IF NOT EXISTS scientists (
   name TEXT NOT NULL,
   affiliation TEXT,
   enabled INTEGER NOT NULL DEFAULT 1,
-  scan_interval_hours INTEGER NOT NULL DEFAULT 96,
   created_at TEXT NOT NULL,
   last_scan_at TEXT,
   last_success_at TEXT,
@@ -308,6 +307,7 @@ DEFAULT_SCIENTISTS = [
 
 # Columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them to existing databases).
 MIGRATIONS = [
+    ("preferences", "publication_interval_hours", "INTEGER NOT NULL DEFAULT 120"),  # one scan frequency for all scientists
     ("calls", "description_html", "TEXT"),  # the source's own formatting, only for display (richtext.py)
     ("calls", "eligibility_html", "TEXT"),
     ("calls", "application", "TEXT"),       # JSON: who can apply, partners, duration, criteria (application.py)
@@ -404,8 +404,7 @@ def init_db() -> None:
 
             for name, affiliation, urls in DEFAULT_SCIENTISTS:
                 sid = conn.execute(
-                    "INSERT INTO scientists (name, affiliation, scan_interval_hours, created_at) VALUES (?,?,?,?)",
-                    (name, affiliation, config.DEFAULT_SCAN_INTERVAL_HOURS, now()),
+                    "INSERT INTO scientists (name, affiliation, created_at) VALUES (?,?,?)", (name, affiliation, now()),
                 ).lastrowid
                 for url in urls:
                     conn.execute(

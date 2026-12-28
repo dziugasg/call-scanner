@@ -10,6 +10,11 @@
   </div>
 </div>
 
+<form method="post" action="/scientists/interval" class="add-form">
+  <label>Scan all scientists every <input name="interval" type="number" min="1" max="8760" value="{{ interval }}" class="num" required> hours</label>
+  <button class="btn btn-sm">Save</button>
+</form>
+
 <table class="sources">
   <thead><tr><th>Scientist &amp; profile links</th><th>Monitoring</th><th>Last scan</th><th class="c-num">Publications</th><th></th></tr></thead>
   <tbody>
@@ -17,7 +22,7 @@
     <tr class="{{ 'disabled' if not s.enabled }}">
       <td>
         <div class="title"><a href="/scientists?scientist={{ s.id }}">{{ s.name }}</a></div>
-        <div class="sub">{% if s.affiliation %}{{ s.affiliation }} · {% endif %}every {{ s.scan_interval_hours }} h</div>
+        {% if s.affiliation %}<div class="sub">{{ s.affiliation }}</div>{% endif %}
         <ul class="links">
           {% for p in profiles.get(s.id, []) %}
           <li class="{{ 'disabled' if not p.enabled }}">
@@ -50,7 +55,6 @@
           <form method="post" action="/scientists/{{ s.id }}/edit" class="edit-form">
             <label>Name <input name="name" value="{{ s.name }}" required></label>
             <label>Affiliation <input name="affiliation" value="{{ s.affiliation or '' }}"></label>
-            <label>Scan every (hours) <input name="interval" type="number" min="1" value="{{ s.scan_interval_hours }}"></label>
             <div class="row"><button class="btn btn-primary btn-sm">Save</button>
               <button class="btn btn-sm btn-danger" formaction="/scientists/{{ s.id }}/delete" onclick="return confirm('Delete this scientist and publications found only for them?')">Delete</button></div>
           </form>
@@ -69,7 +73,6 @@
     <div class="add-form">
       <input name="name" placeholder="Full name" required class="grow">
       <input name="affiliation" placeholder="Affiliation (optional)" class="grow">
-      <label class="small">every <input name="interval" type="number" min="1" value="{{ default_interval }}" class="num"> h</label>
     </div>
     <textarea name="links" rows="3" placeholder="Profile links, one per line"></textarea>
     <button class="btn btn-primary">Add &amp; scan</button>
