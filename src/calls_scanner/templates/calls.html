@@ -32,7 +32,7 @@
       {% endfor %}
     </select>
     <select name="sort" onchange="this.form.submit()">
-      {% for key, label in [('relevance','Sort: relevance'),('deadline','Sort: deadline'),('budget','Sort: budget'),('updated','Sort: recently changed'),('newest','Sort: newest'),('source','Sort: website')] %}
+      {% for key, label in [('relevance','Sort: relevance'),('deadline','Sort: deadline'),('budget','Sort: budget'),('updated','Sort: recently changed'),('newest','Sort: newest'),('source','Sort: website'),('manual','Manual drag and drop')] %}
         <option value="{{ key }}" {{ 'selected' if f.sort == key }}>{{ label }}</option>
       {% endfor %}
     </select>
@@ -47,12 +47,14 @@
   {{ total }} call{{ '' if total == 1 else 's' }}{% if total > rows|length %} · showing {{ offset + 1 }}–{{ offset + rows|length }}{% endif %}
   {% if f.view == 'relevant' %} · relevance ≥ {{ threshold }}{% endif %}
   {% if last_scan %} · last scan {{ last_scan|ago }}{% endif %}
+  {% if f.sort == 'manual' and rows %} · <strong>drag ⠿ to reorder</strong>, saved automatically{% endif %}
 </div>
 
 {% if rows %}
-<table class="calls">
+<table class="calls{{ ' sortable' if f.sort == 'manual' }}">
   <thead>
     <tr>
+      {% if f.sort == 'manual' %}<th class="c-drag"></th>{% endif %}
       <th class="c-star"></th>
       <th class="c-score" title="AI relevance 0–100">Fit</th>
       <th>Call</th>
@@ -71,6 +73,7 @@
   {% for c in rows %}
     {% set st = c|status %}
     <tr data-id="{{ c.id }}" class="{{ 'dismissed' if c.dismissed }}">
+      {% if f.sort == 'manual' %}<td class="c-drag"><button class="drag" type="button" title="Drag to reorder (or use the ↑ ↓ keys)" aria-label="Reorder {{ c.title|truncate(60) }}">⠿</button></td>{% endif %}
       <td class="c-star"><button class="star {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}" title="Save">★</button></td>
       <td class="c-score">{{ c.relevance_score|score_pill(c.relevance_reason) }}</td>
       <td class="c-title">

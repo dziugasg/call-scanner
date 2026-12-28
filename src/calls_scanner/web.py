@@ -216,6 +216,8 @@ SORTS = {
     "newest": "c.first_seen_at DESC, c.id DESC",
     "source": "s.name, c.deadline IS NULL, c.deadline",
 }
+# The user's own order first; calls they have not placed follow by relevance.
+SORTS["manual"] = f"c.manual_rank IS NULL, c.manual_rank, {SORTS['relevance']}, c.id"
 PAGE_SIZE = 100
 
 
@@ -252,6 +254,9 @@ def calls_page(request: Request, view: str = "", q: str = "", source: str = "", 
         has_profile = relevance.has_profile(prefs)
         threshold = prefs["min_relevance"]
         view = view if view in dict(VIEWS) else ("relevant" if has_profile else "all")
+        chosen = sort in SORTS
+        if not chosen and request.cookies.get("calls_sort") == "manual":
+            sort = "manual"  # keep the user's own order until they pick another sorting
         sort = sort if sort in SORTS else ("updated" if view == "updated" else "relevance" if has_profile else "deadline")
         page = max(1, page)
 
@@ -307,11 +312,17 @@ def calls_page(request: Request, view: str = "", q: str = "", source: str = "", 
         params = {**f, "page": page, **overrides}
         return "/?" + urlencode({k: v for k, v in params.items() if v not in (None, "", 1) or k == "view"})
 
-    return render(
+    page_html = render(
         request, "calls.html", "calls", rows=rows, total=total, counts=counts, views=VIEWS, f=f, link=link,
         page=page, offset=offset, sources=sources, call_sources=call_sources, has_profile=has_profile,
         threshold=threshold, new_since=_since(NEW_DAYS), last_scan=last_scan,
     )
+    if chosen:
+        if sort == "manual":
+            page_html.set_cookie("calls_sort", "manual", max_age=365 * 86400, samesite="lax")
+        else:
+            page_html.delete_cookie("calls_sort")
+    return page_html
 
 
 @app.post("/calls/mark-seen")
@@ -350,6 +361,25 @@ def call_page(request: Request, call_id: int):
         request, "call.html", "calls", c=c, sources=sources, changes=changes, docs=db.loads(c["documents"], []),
         extra=db.loads(c["extra"], {}), labels=store.FIELD_LABELS, has_profile=has_profile, idea=idea, has_pubs=has_pubs,
     )
+
+
+@app.post("/api/calls/{call_id}/move")
+def move_call(call_id: int, after: int | None = None, before: int | None = None):
+    """Place a call right after (or before) another one in the manual order."""
+    with db.session() as conn:
+        order = [r["id"] for r in conn.execute(
+            f"SELECT c.id FROM calls c JOIN sources s ON s.id = c.source_id ORDER BY {SORTS['manual']}")]
+        placed = conn.execute("SELECT COUNT(manual_rank) FROM calls").fetchone()[0]
+        anchor = after if after is not None else before
+        if call_id not in order or anchor not in order or anchor == call_id:
+            return JSONResponse({"ok": False, "error": "unknown call"}, 404)
+        order.remove(call_id)
+        pos = order.index(anchor) + (after is not None)
+        order.insert(pos, call_id)
+        # Fix the order down to the moved call; everything below keeps following relevance.
+        conn.executemany("UPDATE calls SET manual_rank = ? WHERE id = ?",
+                         [(n, i) for n, i in enumerate(order[:max(placed, pos + 1)], 1)])
+    return {"ok": True}
 
 
 @app.post("/api/calls/{call_id}/{action}")

@@ -41,6 +41,81 @@
     }
   });
 
+  // Manual order: drag a row by its handle (mouse or touch), or move it with the arrow keys.
+  const list = document.querySelector("table.sortable tbody");
+  if (list) {
+    let saving = Promise.resolve();
+    const save = (row, undo) => {
+      const prev = row.previousElementSibling, next = row.nextElementSibling;
+      if (!prev && !next) return;
+      const anchor = prev ? `after=${prev.dataset.id}` : `before=${next.dataset.id}`;
+      saving = saving.then(() => post(`/api/calls/${row.dataset.id}/move?${anchor}`)).catch((err) => {
+        undo();
+        alert("The new order was not saved. " + err.message);
+      });
+    };
+    const putBack = (row, home) => list.insertBefore(row, home && home.parentNode === list ? home : null);
+    const middle = (r) => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; };
+
+    list.addEventListener("pointerdown", (e) => {
+      const handle = e.target.closest(".drag");
+      if (!handle || e.button) return;
+      e.preventDefault();
+      const row = handle.closest("tr");
+      const home = row.nextElementSibling;
+      const undo = () => putBack(row, home);
+      let y = e.clientY, frame = null;
+
+      const place = () => {
+        let r;
+        while ((r = row.previousElementSibling) && y < middle(r)) list.insertBefore(row, r);
+        while ((r = row.nextElementSibling) && y > middle(r)) list.insertBefore(r, row);
+      };
+      const tick = () => { // scroll the page when dragging near its top or bottom
+        const top = document.querySelector("table.sortable th").getBoundingClientRect().bottom + 30;
+        const bottom = window.innerHeight - 60;
+        const step = y < top ? (y - top) / 4 : y > bottom ? (y - bottom) / 4 : 0;
+        if (step) { window.scrollBy(0, Math.max(-22, Math.min(22, step))); place(); }
+        frame = requestAnimationFrame(tick);
+      };
+      const move = (ev) => { if (ev.pointerId === e.pointerId) { y = ev.clientY; place(); } };
+      const stop = (keep) => {
+        cancelAnimationFrame(frame);
+        document.removeEventListener("pointermove", move);
+        document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", cancel);
+        document.removeEventListener("keydown", key);
+        row.classList.remove("dragging");
+        document.body.classList.remove("is-dragging");
+        if (!keep) undo();
+        else if (row.nextElementSibling !== home) save(row, undo);
+      };
+      const up = (ev) => { if (ev.pointerId === e.pointerId) stop(true); };
+      const cancel = () => stop(false);
+      const key = (ev) => { if (ev.key === "Escape") stop(false); };
+
+      row.classList.add("dragging");
+      document.body.classList.add("is-dragging");
+      document.addEventListener("pointermove", move);
+      document.addEventListener("pointerup", up);
+      document.addEventListener("pointercancel", cancel);
+      document.addEventListener("keydown", key);
+      frame = requestAnimationFrame(tick);
+    });
+
+    list.addEventListener("keydown", (e) => {
+      const handle = e.target.closest(".drag");
+      if (!handle || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      const row = handle.closest("tr"), home = row.nextElementSibling;
+      const other = e.key === "ArrowUp" ? row.previousElementSibling : row.nextElementSibling;
+      if (!other) return;
+      if (e.key === "ArrowUp") list.insertBefore(row, other); else list.insertBefore(other, row);
+      handle.focus();
+      save(row, () => putBack(row, home));
+    });
+  }
+
   const el = document.getElementById("job-status");
   let timer = null;
   async function pollStatus() {

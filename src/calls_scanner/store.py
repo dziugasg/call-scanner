@@ -357,6 +357,8 @@ def merge_into(conn, duplicate_id: int, keep_id: int, reason: str) -> None:
     updates = {f: dup[f] for f in MERGE_FILL if dup[f] not in (None, "") and keep[f] in (None, "")}
     if dup["deadline"] and (not keep["deadline"] or (keep["deadline_is_estimate"] and not dup["deadline_is_estimate"])):
         updates.update(deadline=dup["deadline"], deadline_is_estimate=dup["deadline_is_estimate"])
+    if dup["manual_rank"] is not None and (keep["manual_rank"] is None or dup["manual_rank"] < keep["manual_rank"]):
+        updates["manual_rank"] = dup["manual_rank"]
     if not loads(keep["documents"], []) and loads(dup["documents"], []):
         updates["documents"] = dup["documents"]
     saved = int(keep["saved"] or dup["saved"])
