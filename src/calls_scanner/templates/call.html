@@ -42,6 +42,33 @@
     <form method="post" action="/calls/{{ c.id }}/idea" class="inline"><button class="btn btn-sm">Draft project idea</button></form></div>
   {% endif %}
 
+  {% if app is none and not relevant %}
+    {% if st != 'closed' and not c.dismissed %}<p class="muted small apply-hint">Star ★ this call to have the AI read who can apply, partner requirements, duration and evaluation criteria.</p>{% endif %}
+  {% else %}
+  <section class="card apply">
+    <h2>How to apply</h2>
+    {% if app is none %}<p class="muted">Being read from the call documents. Reload in a minute.</p>
+    {% else %}
+    <div class="apply-grid">
+      <div><h3>Who can apply</h3>
+        {% if app.who %}<ul>{% for x in app.who %}<li>{{ x }}</li>{% endfor %}</ul>{% else %}<span class="muted">—</span>{% endif %}</div>
+      <div><h3>Partners required</h3>
+        {% if app.partners %}<span class="msi msi-{{ app.partners }}">{{ app.partners|capitalize }}</span>
+          {% if app.consortium %}{% if app.partners == 'yes' %}<h4>Consortium requirements</h4>{% endif %}
+          <ul>{% for x in app.consortium %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% else %}<span class="muted">—</span>{% endif %}
+        <h3 class="next">Project duration</h3>{% if app.duration %}{{ app.duration }}{% else %}<span class="muted">—</span>{% endif %}</div>
+    </div>
+    <h3 class="next">Evaluation criteria</h3>
+    {% if app.criteria %}
+    <ol class="criteria">{% for x in app.criteria %}<li><strong>{{ x.name }}</strong>{% if x.detail %}<div class="sub">{{ x.detail }}</div>{% endif %}</li>{% endfor %}</ol>
+    {% if app.criteria_note %}<p class="criteria-note">{{ app.criteria_note }}</p>{% endif %}
+    {% else %}<span class="muted">—</span>{% endif %}
+    <p class="muted small apply-src">{% if app.sources %}Read by AI from: {% for s in app.sources %}<a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.title|truncate(60) }} ↗</a>{{ ' · ' if not loop.last }}{% endfor %}. {% endif %}“—” means the sources we could read do not state it. Check the official documents before applying.</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <section class="card relevance">
     <h2>Relevance</h2>
     {% if c.relevance_score is not none %}

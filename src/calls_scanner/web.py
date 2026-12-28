@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from . import config, db, publications, relevance, scanner, store, terms
+from . import application, config, db, publications, relevance, scanner, store, terms
 from .clients import firecrawl_credits_all
 
 log = logging.getLogger(__name__)
@@ -229,7 +229,7 @@ def _since(days: int) -> str:
 def _view_clause(view: str, threshold: int) -> tuple[str, list]:
     since = _since(NEW_DAYS)
     return {
-        "relevant": ("c.dismissed = 0 AND (c.saved = 1 OR c.relevance_score >= ?)", [threshold]),
+        "relevant": (relevance.RELEVANT, []),
         "new": ("c.dismissed = 0 AND c.seen = 0 AND c.first_seen_at >= ?", [since]),
         "updated": ("c.dismissed = 0 AND c.updated_at >= ?", [since]),
         "saved": ("c.saved = 1", []),
@@ -358,8 +358,12 @@ def call_page(request: Request, call_id: int):
         has_profile = relevance.has_profile(relevance.get_prefs(conn))
         idea = conn.execute("SELECT id, title, fit_score FROM project_ideas WHERE call_id = ?", (call_id,)).fetchone()
         has_pubs = bool(conn.execute("SELECT 1 FROM publications LIMIT 1").fetchone())
+        relevant = application.wanted(conn, call_id)
+    how = application.load(c)
+    if how is None and relevant:
+        scanner.enqueue("saved_call", call_id)
     return render(
-        request, "call.html", "calls", c=c, sources=sources, changes=changes, docs=db.loads(c["documents"], []),
+        request, "call.html", "calls", c=c, app=how, relevant=relevant, sources=sources, changes=changes, docs=db.loads(c["documents"], []),
         extra=db.loads(c["extra"], {}), labels=store.FIELD_LABELS, has_profile=has_profile, idea=idea, has_pubs=has_pubs,
     )
 
@@ -409,9 +413,10 @@ def call_action(call_id: int, action: str):
         conn.execute(sql[action], (call_id,))
         if action == "save":
             conn.execute("UPDATE calls SET needs_detail = 1 WHERE id = ? AND detail_fetched_at IS NULL", (call_id,))
-            unscored = conn.execute("SELECT 1 FROM calls WHERE id = ? AND relevance_score IS NULL", (call_id,)).fetchone()
-    if action == "save" and unscored:
-        scanner.enqueue("score_call", call_id)  # it was outside the best matches the AI reviews
+            todo = conn.execute("SELECT 1 FROM calls WHERE id = ? AND (relevance_score IS NULL OR application_hash IS NULL)",
+                                (call_id,)).fetchone()
+    if action == "save" and todo:
+        scanner.enqueue("saved_call", call_id)
     return {"ok": True}
 
 
@@ -1015,8 +1020,8 @@ def api_status():
             label = "Profiling partner…"
         elif kind == "reassess":
             label = "Reassessing relevance…"
-        elif kind == "score_call":
-            label = "Scoring saved call…"
+        elif kind == "saved_call":
+            label = "Analysing saved call…"
         else:
             label = "Analysing call page…"
     with db.session() as conn:

@@ -302,6 +302,9 @@ DEFAULT_SCIENTISTS = [
 
 # Columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them to existing databases).
 MIGRATIONS = [
+    ("calls", "application", "TEXT"),       # JSON: who can apply, partners, duration, criteria (application.py)
+    ("calls", "application_at", "TEXT"),
+    ("calls", "application_hash", "TEXT"),  # fingerprint of the text it was read from; NULL = read (again)
     ("calls", "color", "TEXT"),  # line colour the user picked in the calls list; NULL = none
     ("calls", "manual_rank", "INTEGER"),  # position in the user's own drag-and-drop order; NULL = not placed yet
     ("calls", "terms", "TEXT"),        # JSON: budget per project, SME funding rate, MSI required (terms.py)

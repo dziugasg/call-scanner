@@ -1,5 +1,6 @@
 """Thin HTTP clients for Firecrawl (web scraping) and Gemini (LLM + embeddings)."""
 
+import base64
 import json
 import logging
 import math
@@ -170,12 +171,14 @@ def firecrawl_credits() -> dict | None:
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
 
 
-def gemini_json(prompt: str, schema: dict, *, system: str | None = None, temperature: float = 0.1):
+def gemini_json(prompt: str, schema: dict, *, system: str | None = None, temperature: float = 0.1, pdfs: list[bytes] = ()):
     """Call Gemini with a response schema and return the parsed JSON."""
     if not config.GEMINI_API_KEY:
         raise ApiError("GEMINI_API_KEY is not set")
     body = {
-        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "contents": [{"role": "user", "parts": [
+            *({"inlineData": {"mimeType": "application/pdf", "data": base64.b64encode(p).decode()}} for p in pdfs),
+            {"text": prompt}]}],
         "generationConfig": {
             "temperature": temperature,
             "responseMimeType": "application/json",

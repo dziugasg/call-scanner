@@ -8,7 +8,7 @@ import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-from . import config, relevance, store, terms
+from . import application, config, relevance, store, terms
 from .clients import wait_online
 from .db import connect, now, today
 from .sources import eu_portal, web
@@ -169,6 +169,8 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
             """SELECT * FROM calls WHERE source_id = ? AND removed_from_source = 0 AND COALESCE(status, '') != 'closed'
                AND (detail_fetched_at IS NULL OR json_extract(extra, '$.action_type') IS NULL)""", (source["id"],)).fetchall())
     terms.update(conn, source["id"])
+    if profile:
+        application.update(conn, source["id"])
 
     if notify_new and profile and stats.new_ids:
         threshold = relevance.get_prefs(conn)["min_relevance"]
@@ -224,14 +226,18 @@ def refresh_call(call_id: int) -> None:
                 relevance.update_similarity(conn, source["id"])
         relevance.score_calls(conn, [call_id])
         terms.update(conn, source["id"])
+        application.update(conn, call_id=call_id, force=True)
     finally:
         conn.close()
 
 
-def score_call(call_id: int) -> None:
+def saved_call(call_id: int) -> None:
+    """The user starred a call: score it if it was outside the best matches, and read how to apply."""
     conn = connect()
     try:
-        relevance.score_calls(conn, [call_id])
+        if conn.execute("SELECT 1 FROM calls WHERE id = ? AND relevance_score IS NULL", (call_id,)).fetchone():
+            relevance.score_calls(conn, [call_id])
+        application.update(conn, call_id=call_id)
     finally:
         conn.close()
 
@@ -308,8 +314,8 @@ def _worker() -> None:
                 reassess_all()
             elif kind == "refresh_call":
                 refresh_call(arg)
-            elif kind == "score_call":
-                score_call(arg)
+            elif kind == "saved_call":
+                saved_call(arg)
             elif kind == "scan_scientist":
                 from .publications import scan_scientist
 

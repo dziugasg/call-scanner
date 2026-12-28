@@ -11,6 +11,8 @@ from .db import blob_to_vec, dot, now, today, vec_to_blob
 
 log = logging.getLogger(__name__)
 SCORE_BATCH = 20
+# What the "Relevant" tab shows, for queries on calls c
+RELEVANT = """c.dismissed = 0 AND (c.saved = 1 OR c.relevance_score >= (SELECT min_relevance FROM preferences WHERE id = 1))"""
 
 
 def get_prefs(conn):

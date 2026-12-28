@@ -17,6 +17,7 @@ publications of chosen researchers from their profile links.
 | Own order | Sort "Manual drag and drop": drag calls by the ⠿ handle (or ↑ ↓ keys). One saved order for all tabs; calls not placed yet follow by relevance. | |
 | Line colours | The ○ under a call's star gives its line a colour, in any sorting or tab. | |
 | Saved = relevant | Starred calls always show under "Relevant", whatever their score. Starring a call that has no score yet has the AI score it. | Gemini |
+| How to apply | For calls in "Relevant" only: who can apply, partners and consortium rules, duration and evaluation criteria, read from the call text and the official documents it links to (downloaded directly, no credits). Answers without a supporting quote are left empty. | Gemini |
 | Track changes | Deadlines, dates, status, budget, eligibility and documents are compared between scans. Changes are stored as history, marked UPDATED, and saved calls raise a notification. Free-text fields only count as changed when the AI flags a material change, so rewording is ignored. | |
 | Notify | In-dashboard notifications for new relevant calls, changes to saved calls and scan errors. | |
 
@@ -128,6 +129,7 @@ src/calls_scanner/
   scanner.py        scan orchestration, job queue, scheduler
   sources/web.py    generic website source (Firecrawl + AI extraction)
   sources/eu_portal.py  EU Funding & Tenders portal source (public API)
+  application.py    who can apply, partners, duration, evaluation criteria (relevant calls)
   terms.py          budget per project, SME funding rate, MSI required
   ai.py             prompts and schemas: listing / detail extraction, relevance, duplicates
   relevance.py      interests profile, embeddings, scoring, de-duplication

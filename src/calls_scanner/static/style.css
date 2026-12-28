@@ -406,3 +406,17 @@ table.partners td.expertise { max-width: 560px; font-size: 12.5px; line-height: 
 .covered-by { color: var(--green); font-size: 12px; font-weight: 600; }
 .exp-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .busy-tag { font-size: 12px; font-weight: 500; color: var(--accent); background: var(--accent-soft); padding: 2px 9px; border-radius: 10px; }
+
+/* call page: how to apply */
+.apply h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+.apply h3.next { margin-top: 16px; }
+.apply h4 { font-size: 13px; margin: 9px 0 4px; font-weight: 600; }
+.apply-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 28px; }
+.apply ul, .apply ol { margin: 0; padding-left: 18px; }
+.apply li { margin-bottom: 5px; }
+.apply .criteria { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 28px; }
+.apply .criteria-note { margin: 8px 0 0; }
+.apply-src { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--border); }
+.apply-hint { margin: 0 0 14px; }
+@media (max-width: 700px) { .apply-grid { grid-template-columns: 1fr; } }
+.detail .idea-banner { margin-bottom: 14px; }
