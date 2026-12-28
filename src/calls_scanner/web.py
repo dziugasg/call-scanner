@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
-from . import application, config, db, publications, relevance, scanner, store, terms
+from . import application, config, db, publications, relevance, richtext, scanner, store, terms
 from .clients import firecrawl_credits_all
 
 log = logging.getLogger(__name__)
@@ -155,13 +155,6 @@ def _status(call) -> str:
     return store.effective_status(call["status"], call["deadline"], call["opening_date"])
 
 
-def _nl(text) -> Markup:
-    if not text:
-        return Markup("")
-    paras = [escape(p.strip()) for p in re.split(r"\n+", str(text)) if p.strip()]
-    return Markup("".join(f"<p>{p}</p>" for p in paras))
-
-
 def _pubdate(value) -> str:
     v = str(value or "")
     try:
@@ -181,7 +174,7 @@ def _initials(name: str) -> str:
 templates.env.filters.update(
     pubdate=_pubdate, initials=_initials, fromjson=lambda v: json.loads(v) if v else [],
     d=_d, dt=_dt, ago=_ago, days_left=_days_left, urgency=_urgency, money=_money, terms=terms.load, per_project=_per_project, sme_rate=_sme_rate,
-    score_pill=_score_pill, status=_status, nl=_nl,
+    score_pill=_score_pill, status=_status, prose=richtext.render,
 )
 
 

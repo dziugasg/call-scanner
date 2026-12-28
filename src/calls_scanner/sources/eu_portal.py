@@ -265,6 +265,10 @@ def scan_listing(conn, source, stats) -> None:
         if item["extra"]["type"] != TYPES["1"]:
             canon += f"#{item['external_id']}"  # several cascade calls can share one portal page
         call_id, is_new = store.upsert_listing_item(conn, source, item, canon)
+        if item["extra"]["type"] != TYPES["1"]:
+            m = r.get("metadata", {})
+            conn.execute("UPDATE calls SET description_html = ?, eligibility_html = ? WHERE id = ? AND source_id = ?",
+                         (_first(m, "description"), _first(m, "furtherInformation"), call_id, source["id"]))
         seen.add(call_id)
         if is_new:
             stats.new_ids.append(call_id)
@@ -358,6 +362,8 @@ def refresh_details(conn, calls: list) -> int:
         if not t:
             continue
         detail = _parse_details(t, extra.get("identifier", ""))
+        conn.execute("UPDATE calls SET description_html = ?, eligibility_html = ? WHERE id = ?",
+                     (t.get("description"), t.get("conditions"), call["id"]))
         action_type = _action_type(t)
         if action_type and extra.get("action_type") != action_type:
             conn.execute("UPDATE calls SET extra = ? WHERE id = ?", (dumps({**extra, "action_type": action_type}), call["id"]))

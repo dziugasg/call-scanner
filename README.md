@@ -131,6 +131,7 @@ src/calls_scanner/
   sources/web.py    generic website source (Firecrawl + AI extraction)
   sources/eu_portal.py  EU Funding & Tenders portal source (public API)
   application.py    who can apply, partners, duration, evaluation criteria (relevant calls)
+  richtext.py       call texts as clean, safe HTML: headings, nested lists, tables, links
   terms.py          budget per project, SME funding rate, MSI required
   ai.py             prompts and schemas: listing / detail extraction, relevance, duplicates
   relevance.py      interests profile, embeddings, scoring, de-duplication

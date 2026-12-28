@@ -199,6 +199,26 @@
     });
   }
 
+  // Long conditions start folded, with a button to open them.
+  document.querySelectorAll(".collapsible").forEach((box) => {
+    if (box.scrollHeight < 480) return;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm show-all";
+    const fold = (folded) => {
+      box.classList.toggle("clamped", folded);
+      button.textContent = folded ? "Show all" : "Show less";
+      button.setAttribute("aria-expanded", String(!folded));
+    };
+    button.addEventListener("click", () => {
+      fold(!box.classList.contains("clamped"));
+      if (box.classList.contains("clamped")) box.closest(".card").scrollIntoView({ block: "nearest" });
+    });
+    box.addEventListener("focusin", () => fold(false)); // a link inside was reached with the keyboard
+    fold(true);
+    box.after(button);
+  });
+
   const el = document.getElementById("job-status");
   let timer = null;
   async function pollStatus() {

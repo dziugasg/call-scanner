@@ -81,11 +81,11 @@
   </section>
 
   {% if c.description or c.summary %}
-  <section class="card"><h2>Description</h2><div class="prose">{{ (c.description or c.summary)|nl }}</div></section>
+  <section class="card"><h2>Description</h2><div class="prose">{{ (c.description or c.summary)|prose(c.description_html) }}</div></section>
   {% endif %}
 
   {% if c.eligibility %}
-  <section class="card"><h2>Eligibility &amp; conditions</h2><div class="prose collapsible">{{ c.eligibility|nl }}</div></section>
+  <section class="card"><h2>Eligibility &amp; conditions</h2><div class="prose collapsible">{{ c.eligibility|prose(c.eligibility_html, points=True) }}</div></section>
   {% endif %}
 
   {% if docs %}

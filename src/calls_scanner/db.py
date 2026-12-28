@@ -308,6 +308,8 @@ DEFAULT_SCIENTISTS = [
 
 # Columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them to existing databases).
 MIGRATIONS = [
+    ("calls", "description_html", "TEXT"),  # the source's own formatting, only for display (richtext.py)
+    ("calls", "eligibility_html", "TEXT"),
     ("calls", "application", "TEXT"),       # JSON: who can apply, partners, duration, criteria (application.py)
     ("calls", "application_at", "TEXT"),
     ("calls", "application_hash", "TEXT"),  # fingerprint of the text it was read from; NULL = read (again)
