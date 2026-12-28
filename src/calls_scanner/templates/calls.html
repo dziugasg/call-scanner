@@ -45,7 +45,7 @@
 
 <div class="meta-line">
   {{ total }} call{{ '' if total == 1 else 's' }}{% if total > rows|length %} · showing {{ offset + 1 }}–{{ offset + rows|length }}{% endif %}
-  {% if f.view == 'relevant' %} · relevance ≥ {{ threshold }}{% endif %}
+  {% if f.view == 'relevant' %} · relevance ≥ {{ threshold }} or starred ★{% endif %}
   {% if last_scan %} · last scan {{ last_scan|ago }}{% endif %}
   {% if f.sort == 'manual' and rows %} · <strong>drag ⠿ to reorder</strong>, saved automatically{% endif %}
 </div>

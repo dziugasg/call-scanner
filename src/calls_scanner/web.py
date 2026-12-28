@@ -229,7 +229,7 @@ def _since(days: int) -> str:
 def _view_clause(view: str, threshold: int) -> tuple[str, list]:
     since = _since(NEW_DAYS)
     return {
-        "relevant": ("c.dismissed = 0 AND c.relevance_score >= ?", [threshold]),
+        "relevant": ("c.dismissed = 0 AND (c.saved = 1 OR c.relevance_score >= ?)", [threshold]),
         "new": ("c.dismissed = 0 AND c.seen = 0 AND c.first_seen_at >= ?", [since]),
         "updated": ("c.dismissed = 0 AND c.updated_at >= ?", [since]),
         "saved": ("c.saved = 1", []),
@@ -409,6 +409,9 @@ def call_action(call_id: int, action: str):
         conn.execute(sql[action], (call_id,))
         if action == "save":
             conn.execute("UPDATE calls SET needs_detail = 1 WHERE id = ? AND detail_fetched_at IS NULL", (call_id,))
+            unscored = conn.execute("SELECT 1 FROM calls WHERE id = ? AND relevance_score IS NULL", (call_id,)).fetchone()
+    if action == "save" and unscored:
+        scanner.enqueue("score_call", call_id)  # it was outside the best matches the AI reviews
     return {"ok": True}
 
 
@@ -441,7 +444,7 @@ def sources_page(request: Request):
         sources = conn.execute(
             """SELECT s.*, (SELECT COUNT(*) FROM call_sources cs WHERE cs.source_id = s.id) AS n_calls,
                  (SELECT COUNT(*) FROM call_sources cs JOIN calls c ON c.id = cs.call_id WHERE cs.source_id = s.id
-                    AND c.relevance_score >= (SELECT min_relevance FROM preferences WHERE id = 1)) AS n_relevant
+                    AND c.dismissed = 0 AND (c.saved = 1 OR c.relevance_score >= (SELECT min_relevance FROM preferences WHERE id = 1))) AS n_relevant
                FROM sources s ORDER BY s.id"""
         ).fetchall()
         runs = conn.execute(
@@ -1012,6 +1015,8 @@ def api_status():
             label = "Profiling partner…"
         elif kind == "reassess":
             label = "Reassessing relevance…"
+        elif kind == "score_call":
+            label = "Scoring saved call…"
         else:
             label = "Analysing call page…"
     with db.session() as conn:

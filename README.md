@@ -16,6 +16,7 @@ publications of chosen researchers from their profile links.
 | Rank | Calls are embedded and compared with your interests (semantic pre-filter), then the AI scores fit from 0 to 100 with a one-line reason. Changing your interests reassesses every call. | Gemini embeddings + LLM |
 | Own order | Sort "Manual drag and drop": drag calls by the ⠿ handle (or ↑ ↓ keys). One saved order for all tabs; calls not placed yet follow by relevance. | |
 | Line colours | The ○ under a call's star gives its line a colour, in any sorting or tab. | |
+| Saved = relevant | Starred calls always show under "Relevant", whatever their score. Starring a call that has no score yet has the AI score it. | Gemini |
 | Track changes | Deadlines, dates, status, budget, eligibility and documents are compared between scans. Changes are stored as history, marked UPDATED, and saved calls raise a notification. Free-text fields only count as changed when the AI flags a material change, so rewording is ignored. | |
 | Notify | In-dashboard notifications for new relevant calls, changes to saved calls and scan errors. | |
 

@@ -116,6 +116,9 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
 
     if source["kind"] == "eu_portal":
         candidates = relevance.stale_ids(conn, source["id"], limit=config.EU_LLM_CANDIDATES, by_similarity=True) if profile else []
+        if profile:  # calls the user saved are always scored, however low their similarity
+            saved = {r["id"] for r in conn.execute("SELECT id FROM calls WHERE source_id = ? AND saved = 1", (source["id"],))}
+            candidates += [i for i in relevance.stale_ids(conn, source["id"]) if i in saved and i not in candidates]
         # Fetch full topic details (free) for the best semantic matches and all saved/relevant calls, then score.
         rows = conn.execute(
             f"""SELECT * FROM calls WHERE source_id = ? AND removed_from_source = 0 AND dismissed = 0 AND (
@@ -225,6 +228,14 @@ def refresh_call(call_id: int) -> None:
         conn.close()
 
 
+def score_call(call_id: int) -> None:
+    conn = connect()
+    try:
+        relevance.score_calls(conn, [call_id])
+    finally:
+        conn.close()
+
+
 def housekeeping() -> None:
     """Close calls whose deadline passed (no change record: it is expected)."""
     conn = connect()
@@ -297,6 +308,8 @@ def _worker() -> None:
                 reassess_all()
             elif kind == "refresh_call":
                 refresh_call(arg)
+            elif kind == "score_call":
+                score_call(arg)
             elif kind == "scan_scientist":
                 from .publications import scan_scientist
 
