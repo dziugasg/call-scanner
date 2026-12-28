@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS call_sources (
 CREATE INDEX IF NOT EXISTS ix_cs_call ON call_sources(call_id);
 CREATE INDEX IF NOT EXISTS ix_cs_source ON call_sources(source_id);
 
+CREATE TABLE IF NOT EXISTS list_breaks (       -- the user's separators in the manual order of the calls list
+  id INTEGER PRIMARY KEY,
+  label TEXT NOT NULL DEFAULT '',
+  manual_rank INTEGER NOT NULL                 -- same number line as calls.manual_rank
+);
+
 CREATE TABLE IF NOT EXISTS call_redirects (    -- old ids of calls that were merged into another one
   old_id INTEGER PRIMARY KEY,
   call_id INTEGER NOT NULL REFERENCES calls(id) ON DELETE CASCADE

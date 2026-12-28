@@ -1,7 +1,7 @@
 // Save / dismiss / restore / re-analyse without page reloads, plus a live "scanning…" indicator.
 (function () {
-  async function post(url) {
-    const r = await fetch(url, { method: "POST" });
+  async function post(url, body) {
+    const r = await fetch(url, { method: "POST", body });
     if (!r.ok) throw new Error("Request failed: " + r.status);
     return r.json();
   }
@@ -91,8 +91,8 @@
     const save = (row, undo) => {
       const prev = row.previousElementSibling, next = row.nextElementSibling;
       if (!prev && !next) return;
-      const anchor = prev ? `after=${prev.dataset.id}` : `before=${next.dataset.id}`;
-      saving = saving.then(() => post(`/api/calls/${row.dataset.id}/move?${anchor}`)).catch((err) => {
+      const anchor = prev ? `after=${prev.dataset.key}` : `before=${next.dataset.key}`;
+      saving = saving.then(() => post(`/api/order/move?item=${row.dataset.key}&${anchor}`)).catch((err) => {
         undo();
         alert("The new order was not saved. " + err.message);
       });
@@ -146,7 +146,47 @@
       frame = requestAnimationFrame(tick);
     });
 
+    // Separators: add one, write on it, remove it.
+    const addBreak = async (after) => {
+      const first = list.firstElementChild;
+      const anchor = after ? `after=${after.dataset.key}` : `before=${first.dataset.key}`;
+      try {
+        await saving;
+        const res = await post(`/api/breaks?${anchor}`);
+        const row = document.getElementById("break-template").content.querySelector("tr").cloneNode(true);
+        row.dataset.key = "b" + res.id;
+        list.insertBefore(row, after ? after.nextElementSibling : first);
+        row.querySelector("input").focus();
+      } catch (err) {
+        alert("The separator was not added. " + err.message);
+      }
+    };
+    document.getElementById("add-break").addEventListener("click", () => addBreak(null));
+    list.addEventListener("click", async (e) => {
+      const row = e.target.closest("tr");
+      if (e.target.closest(".break-add")) addBreak(row);
+      if (e.target.closest(".break-delete")) {
+        try {
+          await saving;
+          await post(`/api/breaks/${row.dataset.key.slice(1)}/delete`);
+          row.remove();
+        } catch (err) {
+          alert("The separator was not removed. " + err.message);
+        }
+      }
+    });
+    list.addEventListener("change", async (e) => {
+      if (!e.target.matches(".break-label")) return;
+      const id = e.target.closest("tr").dataset.key.slice(1);
+      try {
+        await post(`/api/breaks/${id}/label`, new URLSearchParams({ text: e.target.value }));
+      } catch (err) {
+        alert("The separator text was not saved. " + err.message);
+      }
+    });
+
     list.addEventListener("keydown", (e) => {
+      if (e.target.matches(".break-label") && e.key === "Enter") e.target.blur(); // saves it
       const handle = e.target.closest(".drag");
       if (!handle || !["ArrowUp", "ArrowDown"].includes(e.key)) return;
       e.preventDefault();

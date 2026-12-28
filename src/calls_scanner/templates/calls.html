@@ -47,14 +47,23 @@
   {{ total }} call{{ '' if total == 1 else 's' }}{% if total > rows|length %} · showing {{ offset + 1 }}–{{ offset + rows|length }}{% endif %}
   {% if f.view == 'relevant' %} · relevance ≥ {{ threshold }} or starred ★{% endif %}
   {% if last_scan %} · last scan {{ last_scan|ago }}{% endif %}
-  {% if f.sort == 'manual' and rows %} · <strong>drag ⠿ to reorder</strong>, saved automatically{% endif %}
+  {% if f.sort == 'manual' and rows %} · <strong>drag ⠿ to reorder</strong>, saved automatically
+  <button class="btn btn-sm" type="button" id="add-break" title="Adds a line with your own text at the top of the list; drag it where you want it">＋ Add separator</button>{% endif %}
 </div>
 
+{% macro separator(b) %}
+    <tr class="break-row" data-key="b{{ b.id }}">
+      <td class="c-drag"><button class="drag" type="button" title="Drag to move this separator (or use the ↑ ↓ keys)" aria-label="Move separator">⠿</button></td>
+      <td colspan="8"><input class="break-label" value="{{ b.label }}" maxlength="200" placeholder="Write a label, e.g. Not interesting below" aria-label="Separator text" autocomplete="off"></td>{# these hide together with their columns on narrower windows #}<td class="c-source"></td><td class="c-rate"></td><td class="c-opens"></td>
+      <td class="c-act"><button class="icon break-delete" type="button" title="Remove this separator">✕</button></td>
+    </tr>
+{% endmacro %}
 {% if rows %}
 <div id="color-menu" role="group" aria-label="Line colour" hidden>
   {% for name in colors %}<button type="button" class="swatch" data-color="{{ name }}" title="{{ name|capitalize }}" aria-label="{{ name|capitalize }}"></button>{% endfor %}
   <button type="button" class="swatch swatch-none" data-color="" title="No colour" aria-label="No colour">✕</button>
 </div>
+{% if f.sort == 'manual' %}<template id="break-template">{{ separator({'id': '', 'label': ''}) }}</template>{% endif %}
 <table class="calls{{ ' sortable' if f.sort == 'manual' }}">
   <thead>
     <tr>
@@ -76,8 +85,9 @@
   <tbody>
   {% for c in rows %}
     {% set st = c|status %}
-    <tr data-id="{{ c.id }}" class="{{ 'dismissed' if c.dismissed }}"{% if c.color %} data-color="{{ c.color }}"{% endif %}>
-      {% if f.sort == 'manual' %}<td class="c-drag"><button class="drag" type="button" title="Drag to reorder (or use the ↑ ↓ keys)" aria-label="Reorder {{ c.title|truncate(60) }}">⠿</button></td>{% endif %}
+    {% for b in breaks_above.get(c.id, []) %}{{ separator(b) }}{% endfor %}
+    <tr data-id="{{ c.id }}" data-key="c{{ c.id }}" class="{{ 'dismissed' if c.dismissed }}"{% if c.color %} data-color="{{ c.color }}"{% endif %}>
+      {% if f.sort == 'manual' %}<td class="c-drag"><button class="drag" type="button" title="Drag to reorder (or use the ↑ ↓ keys)" aria-label="Reorder {{ c.title|truncate(60) }}">⠿</button><button class="break-add" type="button" title="Add a separator below this call" aria-label="Add a separator below this call">＋</button></td>{% endif %}
       <td class="c-star"><button class="star {{ 'on' if c.saved }}" data-action="{{ 'unsave' if c.saved else 'save' }}" title="Save">★</button><button class="color-btn" type="button" title="Line colour" aria-label="Line colour of {{ c.title|truncate(60) }}" aria-haspopup="true"></button></td>
       <td class="c-score">{{ c.relevance_score|score_pill(c.relevance_reason) }}</td>
       <td class="c-title">
@@ -107,6 +117,7 @@
       </td>
     </tr>
   {% endfor %}
+  {% for b in breaks_below %}{{ separator(b) }}{% endfor %}
   </tbody>
 </table>
 <div class="pager">

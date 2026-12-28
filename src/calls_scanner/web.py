@@ -295,6 +295,13 @@ def calls_page(request: Request, view: str = "", q: str = "", source: str = "", 
             [*args, PAGE_SIZE, offset],
         ).fetchall()
 
+        breaks_above, breaks_below = {}, []
+        if sort == "manual" and rows:
+            previous = conn.execute(
+                f"""SELECT c.manual_rank FROM calls c JOIN sources s ON s.id = c.source_id
+                    WHERE {where} ORDER BY {SORTS[sort]} LIMIT 1 OFFSET ?""", [*args, offset - 1]).fetchone() if offset else None
+            breaks_above, breaks_below = _breaks_for_page(conn, rows, offset, offset + len(rows) >= total, previous)
+
         call_sources: dict[int, list] = {}
         if rows:
             ids = [r["id"] for r in rows]
@@ -317,6 +324,7 @@ def calls_page(request: Request, view: str = "", q: str = "", source: str = "", 
         request, "calls.html", "calls", rows=rows, total=total, counts=counts, views=VIEWS, f=f, link=link,
         page=page, offset=offset, sources=sources, call_sources=call_sources, has_profile=has_profile,
         colors=COLORS, threshold=threshold, new_since=_since(NEW_DAYS), last_scan=last_scan,
+        breaks_above=breaks_above, breaks_below=breaks_below,
     )
     if chosen:
         if sort == "manual":
@@ -368,22 +376,59 @@ def call_page(request: Request, call_id: int):
     )
 
 
-@app.post("/api/calls/{call_id}/move")
-def move_call(call_id: int, after: int | None = None, before: int | None = None):
-    """Place a call right after (or before) another one in the manual order."""
+def _place(conn, item: str, after: str | None, before: str | None) -> bool:
+    """Put a call ("c12") or separator ("b3") right after or before another one in the manual order."""
+    placed = [r["k"] for r in conn.execute(
+        """SELECT 'c' || id AS k, manual_rank FROM calls WHERE manual_rank IS NOT NULL
+           UNION ALL SELECT 'b' || id, manual_rank FROM list_breaks ORDER BY manual_rank""")]
+    order = placed + [f"c{r['id']}" for r in conn.execute(
+        f"""SELECT c.id FROM calls c JOIN sources s ON s.id = c.source_id WHERE c.manual_rank IS NULL
+            ORDER BY {SORTS['manual']}""")]
+    anchor = after or before
+    if item not in order or anchor not in order or anchor == item:
+        return False
+    order.remove(item)
+    pos = order.index(anchor) + bool(after)
+    order.insert(pos, item)
+    # Fix the order down to the moved item; everything below keeps following relevance.
+    ranked = list(enumerate(order[:max(len(placed), pos + 1)], 1))
+    for kind, table in (("c", "calls"), ("b", "list_breaks")):
+        conn.executemany(f"UPDATE {table} SET manual_rank = ? WHERE id = ?",
+                         [(n, int(k[1:])) for n, k in ranked if k[0] == kind])
+    return True
+
+
+@app.post("/api/order/move")
+def move_item(item: str, after: str | None = None, before: str | None = None):
     with db.session() as conn:
-        order = [r["id"] for r in conn.execute(
-            f"SELECT c.id FROM calls c JOIN sources s ON s.id = c.source_id ORDER BY {SORTS['manual']}")]
-        placed = conn.execute("SELECT COUNT(manual_rank) FROM calls").fetchone()[0]
-        anchor = after if after is not None else before
-        if call_id not in order or anchor not in order or anchor == call_id:
-            return JSONResponse({"ok": False, "error": "unknown call"}, 404)
-        order.remove(call_id)
-        pos = order.index(anchor) + (after is not None)
-        order.insert(pos, call_id)
-        # Fix the order down to the moved call; everything below keeps following relevance.
-        conn.executemany("UPDATE calls SET manual_rank = ? WHERE id = ?",
-                         [(n, i) for n, i in enumerate(order[:max(placed, pos + 1)], 1)])
+        if not _place(conn, item, after, before):
+            return JSONResponse({"ok": False, "error": "unknown item"}, 404)
+    return {"ok": True}
+
+
+@app.post("/api/breaks")
+def add_break(after: str | None = None, before: str | None = None):
+    with db.session() as conn:
+        bottom = conn.execute("""SELECT MAX(COALESCE((SELECT MAX(manual_rank) FROM calls), 0),
+                                            COALESCE((SELECT MAX(manual_rank) FROM list_breaks), 0))""").fetchone()[0]
+        break_id = conn.execute("INSERT INTO list_breaks (manual_rank) VALUES (?)", (bottom + 1,)).lastrowid
+        if not _place(conn, f"b{break_id}", after, before):
+            conn.rollback()
+            return JSONResponse({"ok": False, "error": "unknown item"}, 404)
+    return {"ok": True, "id": break_id}
+
+
+@app.post("/api/breaks/{break_id}/label")
+def label_break(break_id: int, text: str = Form("")):
+    with db.session() as conn:
+        n = conn.execute("UPDATE list_breaks SET label = ? WHERE id = ?", (" ".join(text.split())[:200], break_id)).rowcount
+    return {"ok": True} if n else JSONResponse({"ok": False, "error": "unknown separator"}, 404)
+
+
+@app.post("/api/breaks/{break_id}/delete")
+def delete_break(break_id: int):
+    with db.session() as conn:
+        conn.execute("DELETE FROM list_breaks WHERE id = ?", (break_id,))
     return {"ok": True}
 
 
@@ -394,6 +439,19 @@ def color_call(call_id: int, value: str = ""):
     with db.session() as conn:
         n = conn.execute("UPDATE calls SET color = ? WHERE id = ?", (value or None, call_id)).rowcount
     return {"ok": True} if n else JSONResponse({"ok": False, "error": "unknown call"}, 404)
+
+
+def _breaks_for_page(conn, rows: list, offset: int, last_page: bool, previous) -> tuple[dict, list]:
+    """Separators to show on this page: {call id: those right above it}, and those below the last call."""
+    if offset and (previous is None or previous["manual_rank"] is None):
+        return {}, []
+    todo = conn.execute("SELECT * FROM list_breaks WHERE manual_rank > ? ORDER BY manual_rank",
+                        (previous["manual_rank"] if offset else 0,)).fetchall()
+    above: dict[int, list] = {}
+    for c in rows:
+        while todo and (c["manual_rank"] is None or todo[0]["manual_rank"] < c["manual_rank"]):
+            above.setdefault(c["id"], []).append(todo.pop(0))
+    return above, (todo if last_page else [])
 
 
 @app.post("/api/calls/{call_id}/{action}")

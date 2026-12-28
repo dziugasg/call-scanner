@@ -15,6 +15,7 @@ publications of chosen researchers from their profile links.
 | De-duplicate | One call listed on several websites becomes one entry ("Listed on: LMT, Eureka"): same URL, same title or same official call number. Pairs that link to each other, share a deadline or read alike are checked by AI, which also matches Lithuanian and English versions of a call. | Gemini |
 | Rank | Calls are embedded and compared with your interests (semantic pre-filter), then the AI scores fit from 0 to 100 with a one-line reason. Changing your interests reassesses every call. | Gemini embeddings + LLM |
 | Own order | Sort "Manual drag and drop": drag calls by the ⠿ handle (or ↑ ↓ keys). One saved order for all tabs; calls not placed yet follow by relevance. | |
+| Separators | In the manual order, "＋ Add separator" (or the ＋ next to a call) adds a line with your own text that you drag like a call. | |
 | Line colours | The ○ under a call's star gives its line a colour, in any sorting or tab. | |
 | Saved = relevant | Starred calls always show under "Relevant", whatever their score. Starring a call that has no score yet has the AI score it. | Gemini |
 | How to apply | For calls in "Relevant" only: who can apply, partners and consortium rules, duration and evaluation criteria, read from the call text and the official documents it links to (downloaded directly, no credits). Answers without a supporting quote are left empty. | Gemini |
