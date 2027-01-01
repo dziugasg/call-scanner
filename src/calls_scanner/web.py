@@ -182,7 +182,7 @@ def render(request: Request, name: str, nav: str, **ctx) -> HTMLResponse:
     with db.session() as conn:
         unread = conn.execute("SELECT COUNT(*) FROM notifications WHERE read = 0").fetchone()[0]
     flash = request.query_params.get("msg")
-    return templates.TemplateResponse(request, name, {"nav": nav, "unread": unread, "flash": flash, **ctx})
+    return templates.TemplateResponse(request, name, {"nav": nav, "unread": unread, "flash": flash, "no_ai_key": not config.anthropic_api_key(), **ctx})
 
 
 # Skips a website's list entry ("…#title") when the same website also has a page for the call.
@@ -202,7 +202,7 @@ def short_name(name: str) -> str:
 VIEWS = [("relevant", "Relevant"), ("new", "New"), ("updated", "Updated"), ("saved", "Saved"), ("all", "All"),
          ("dismissed", "Dismissed")]
 SORTS = {
-    "relevance": "c.relevance_score IS NULL, c.relevance_score DESC, c.similarity DESC, c.deadline IS NULL, c.deadline",
+    "relevance": "c.relevance_score IS NULL, c.relevance_score DESC, c.deadline IS NULL, c.deadline",
     "deadline": "c.deadline IS NULL, c.deadline, c.relevance_score DESC",
     "budget": "c.budget_eur IS NULL, c.budget_eur DESC",
     "updated": "COALESCE(c.updated_at, c.first_seen_at) DESC",
@@ -829,7 +829,7 @@ def scan_all_scientists(request: Request):
 
 IDEA_VIEWS = [("all", "All"), ("new", "New"), ("saved", "Saved"), ("dismissed", "Dismissed")]
 IDEA_SORTS = {
-    "fit": "i.fit_score DESC, i.match_score DESC",
+    "fit": "i.fit_score DESC, i.id",
     "deadline": "c.deadline IS NULL, c.deadline, i.fit_score DESC",
     "ready": "i.score_ready IS NULL, i.score_ready DESC, i.fit_score DESC",
     "newest": "COALESCE(i.updated_at, i.created_at) DESC",

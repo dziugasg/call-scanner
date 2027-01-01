@@ -13,7 +13,7 @@ import re
 import httpx
 
 from . import db
-from .clients import ApiError, firecrawl_scrape, gemini_json
+from .clients import ApiError, claude_json, firecrawl_scrape, require_claude
 
 log = logging.getLogger(__name__)
 
@@ -28,15 +28,15 @@ BROWSER_UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
               "Chrome/131.0 Safari/537.36")
 
 PROFILE_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
-        "full_name": {"type": "STRING", "nullable": True, "description": "Official full name, if shown"},
-        "country": {"type": "STRING", "nullable": True, "description": "Country of the headquarters / institution"},
-        "expertise": {"type": "STRING", "description": "2-4 sentences: what they do, core expertise, products, "
+        "full_name": {"type": ["string", "null"], "description": "Official full name, if shown"},
+        "country": {"type": ["string", "null"], "description": "Country of the headquarters / institution"},
+        "expertise": {"type": "string", "description": "2-4 sentences: what they do, core expertise, products, "
                                                        "facilities or research areas relevant to R&D projects"},
-        "capabilities": {"type": "ARRAY", "items": {"type": "STRING"},
+        "capabilities": {"type": "array", "items": {"type": "string"},
                          "description": "4-8 short capability tags (1-3 words), e.g. 'Clinical trials', 'Edge AI'"},
-        "project_roles": {"type": "STRING", "description": "Typical roles in a funded consortium, one sentence"},
+        "project_roles": {"type": "string", "description": "Typical roles in a funded consortium, one sentence"},
     },
     "required": ["expertise", "capabilities", "project_roles"],
 }
@@ -89,11 +89,12 @@ def profile_partner(partner_id: int) -> dict:
             conn.commit()
             return {}
         try:
+            require_claude()
             text, credits = fetch_site_text(p["url"])
             prompt = PROFILE_PROMPT.format(name=p["name"], ptype=TYPES.get(p["partner_type"], p["partner_type"]),
                                            org=f", {p['organisation']}" if p["organisation"] else "", url=p["url"],
                                            text=text)
-            r = gemini_json(prompt, PROFILE_SCHEMA)
+            r = claude_json(prompt, PROFILE_SCHEMA)
         except (ApiError, httpx.HTTPError) as e:
             conn.execute("UPDATE partners SET profile_error = ?, profiled_at = ? WHERE id = ?",
                          (str(e)[:300], db.now(), partner_id))

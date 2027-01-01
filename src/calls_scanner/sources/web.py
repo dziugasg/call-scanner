@@ -1,16 +1,17 @@
-"""Generic website source: Firecrawl scrapes the listing page, Gemini extracts the calls."""
+"""Generic website source: Firecrawl scrapes the listing page, Claude extracts the calls."""
 
 import logging
 from urllib.parse import urljoin, urlsplit
 
 from .. import ai, store
-from ..clients import ApiError, firecrawl_scrape
+from ..clients import ApiError, firecrawl_scrape, require_claude
 from ..db import now
 
 log = logging.getLogger(__name__)
 
 
 def scan_listing(conn, source, stats) -> None:
+    require_claude()
     url = source["url"]
     pages = 0
     seen_ids: set[int] = set()
@@ -109,6 +110,7 @@ def _age_days(ts: str) -> float:
 def fetch_detail(conn, call, stats) -> tuple[bool, list]:
     """Scrape a call's own page and merge it. Returns (first_time, changes)."""
     try:
+        require_claude()
         page = firecrawl_scrape(call["url"])
     except Exception as e:  # noqa: BLE001
         conn.execute("UPDATE calls SET detail_error = ?, needs_detail = 0 WHERE id = ?", (str(e)[:500], call["id"]))

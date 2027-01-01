@@ -20,7 +20,7 @@
       <td>
         <div class="title">{{ s.name }}</div>
         <a class="sub url" href="{{ s.url }}" target="_blank" rel="noopener">{{ s.url|truncate(80) }}</a>
-        <div class="sub">{{ 'EU portal API (no credits)' if s.kind == 'eu_portal' else 'Website · Firecrawl + Gemini' }}
+        <div class="sub">{{ 'EU portal API (no credits)' if s.kind == 'eu_portal' else 'Website · Firecrawl + Claude' }}
           · every {{ s.scan_interval_hours }} h{% if s.kind != 'eu_portal' %} · up to {{ s.max_pages }} page{{ 's' if s.max_pages > 1 }}{% endif %}</div>
       </td>
       <td>

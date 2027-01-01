@@ -1,13 +1,13 @@
-"""Thin HTTP clients for Firecrawl (web scraping) and Gemini (LLM + embeddings)."""
+"""Clients for Firecrawl (web scraping) and Claude (all AI steps)."""
 
 import base64
 import json
 import logging
-import math
 import socket
 import threading
 import time
 
+import anthropic
 import httpx
 
 from . import config
@@ -166,88 +166,94 @@ def firecrawl_credits() -> dict | None:
     return firecrawl_credits_for(keys[0]) if keys else None
 
 
-# ------------------------------------------------------------------- Gemini
+# ------------------------------------------------------------------- Claude
 
-GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta"
-
-
-def gemini_json(prompt: str, schema: dict, *, system: str | None = None, temperature: float = 0.1, pdfs: list[bytes] = ()):
-    """Call Gemini with a response schema and return the parsed JSON."""
-    if not config.GEMINI_API_KEY:
-        raise ApiError("GEMINI_API_KEY is not set")
-    body = {
-        "contents": [{"role": "user", "parts": [
-            *({"inlineData": {"mimeType": "application/pdf", "data": base64.b64encode(p).decode()}} for p in pdfs),
-            {"text": prompt}]}],
-        "generationConfig": {
-            "temperature": temperature,
-            "responseMimeType": "application/json",
-            "responseSchema": schema,
-        },
-    }
-    if system:
-        body["systemInstruction"] = {"parts": [{"text": system}]}
-
-    def call():
-        r = httpx.post(
-            f"{GEMINI_URL}/models/{config.GEMINI_MODEL}:generateContent",
-            headers={"x-goog-api-key": config.GEMINI_API_KEY},
-            json=body,
-            timeout=300,
-        )
-        if r.status_code in (429, 500, 502, 503, 504):
-            raise _Retryable(f"HTTP {r.status_code}: {r.text[:200]}")
-        data = r.json()
-        if "error" in data:
-            raise ApiError(f"Gemini error: {data['error'].get('message', data['error'])}")
-        candidates = data.get("candidates") or []
-        if not candidates:
-            raise ApiError(f"Gemini returned no candidates: {str(data)[:300]}")
-        parts = candidates[0].get("content", {}).get("parts", [])
-        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-        try:
-            return json.loads(text)
-        except ValueError:
-            # Truncated / malformed output: retry once more via the retry loop
-            raise _Retryable(f"invalid JSON from Gemini (finish={candidates[0].get('finishReason')})")
-
-    return _retrying(call, what="Gemini generateContent")
+_claude_ok: dict = {"key": None, "at": 0.0}
 
 
-def gemini_embed(texts: list[str], *, task_type: str = "RETRIEVAL_DOCUMENT", dims: int = 768) -> list[list[float]]:
-    """Embed texts (batched). Returned vectors are L2-normalised."""
-    if not config.GEMINI_API_KEY:
-        raise ApiError("GEMINI_API_KEY is not set")
-    model = f"models/{config.GEMINI_EMBED_MODEL}"
-    out: list[list[float]] = []
-    for i in range(0, len(texts), 100):
-        chunk = texts[i : i + 100]
+def _claude() -> anthropic.Anthropic:
+    key = config.anthropic_api_key()
+    if not key:
+        raise ApiError("No Claude API key - add ANTHROPIC_API_KEY to the .env file")
+    return anthropic.Anthropic(api_key=key, max_retries=5, timeout=900)
 
-        def call(chunk=chunk):
-            r = httpx.post(
-                f"{GEMINI_URL}/{model}:batchEmbedContents",
-                headers={"x-goog-api-key": config.GEMINI_API_KEY},
-                json={
-                    "requests": [
-                        {
-                            "model": model,
-                            "content": {"parts": [{"text": (t or " ")[:8000]}]},
-                            "taskType": task_type,
-                            "outputDimensionality": dims,
-                        }
-                        for t in chunk
-                    ]
-                },
-                timeout=120,
-            )
-            if r.status_code in (429, 500, 502, 503, 504):
-                raise _Retryable(f"HTTP {r.status_code}")
-            data = r.json()
-            if "error" in data:
-                raise ApiError(f"Gemini embed error: {data['error'].get('message')}")
-            return [e["values"] for e in data["embeddings"]]
 
-        for v in _retrying(call, what="Gemini embed"):
-            norm = math.sqrt(sum(x * x for x in v)) or 1.0
-            out.append([x / norm for x in v])
+def _api_error(e: anthropic.APIError) -> ApiError:
+    if isinstance(e, anthropic.AuthenticationError):
+        return ApiError("Claude API key is not valid - check ANTHROPIC_API_KEY in the .env file")
+    if isinstance(e, anthropic.RateLimitError):
+        return ApiError("Claude API rate limit reached, try again later")
+    if isinstance(e, anthropic.APIConnectionError):
+        return ApiError(f"Claude API could not be reached: {e}")
+    return ApiError(f"Claude API error: {e.message}")
+
+
+def require_claude() -> None:
+    """Check the key before spending Firecrawl credits on a page Claude could not read. The check itself is free."""
+    client = _claude()
+    if _claude_ok["key"] == client.api_key and time.monotonic() - _claude_ok["at"] < 900:
+        return
+    try:
+        client.models.retrieve(config.CLAUDE_MODEL)
+    except anthropic.APIError as e:
+        raise _api_error(e) from e
+    _claude_ok.update(key=client.api_key, at=time.monotonic())
+
+
+def json_schema(node):
+    """Complete a schema for structured outputs: closed objects, and nullable fields always present."""
+    if isinstance(node, list):
+        return [json_schema(n) for n in node]
+    if not isinstance(node, dict):
+        return node
+    out = {k: json_schema(v) for k, v in node.items()}
+    if node.get("type") == "object":
+        nullable = [k for k, v in node["properties"].items() if isinstance(v.get("type"), list)]
+        out["required"] = list(dict.fromkeys([*node.get("required", []), *nullable]))
+        out["additionalProperties"] = False
     return out
+
+
+def claude_json(prompt: str, schema: dict, *, effort: str = "medium", context: str = "", pdfs: list[bytes] = ()):
+    """Ask Claude for an answer that follows `schema` and return the parsed JSON.
+
+    `context` is put before the prompt and cached: use it for long text shared by several requests in a row.
+    """
+    client = _claude()
+    content = [{"type": "document", "source": {"type": "base64", "media_type": "application/pdf",
+                                               "data": base64.standard_b64encode(p).decode()}} for p in pdfs]
+    if context:
+        content.append({"type": "text", "text": context, "cache_control": {"type": "ephemeral"}})
+    content.append({"type": "text", "text": prompt})
+    request = {
+        "model": config.CLAUDE_MODEL,
+        "max_tokens": 64000,
+        "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": json_schema(schema)}},
+        "messages": [{"role": "user", "content": content}],
+    }
+    if "haiku" not in config.CLAUDE_MODEL:  # a wrongly declined request is answered by another Claude model
+        request.update(betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+
+    problem = ""
+    for _ in range(2):
+        try:
+            with client.beta.messages.stream(**request) as stream:
+                message = stream.get_final_message()
+        except anthropic.APIError as e:
+            raise _api_error(e) from e
+        u = message.usage
+        log.info("Claude (%s): %s tokens in, %s from cache, %s out", effort,
+                 u.input_tokens + (u.cache_creation_input_tokens or 0), u.cache_read_input_tokens or 0, u.output_tokens)
+        if message.stop_reason == "refusal":
+            raise ApiError("Claude declined the request")
+        if message.stop_reason == "max_tokens":
+            raise ApiError("Claude's answer was too long and got cut off")
+        text = next((b.text for b in reversed(message.content) if b.type == "text"), "")
+        if message.stop_reason == "end_turn":
+            try:
+                return json.loads(text)
+            except ValueError:
+                problem = "invalid JSON"
+                continue
+        problem = message.stop_reason or "no answer"  # e.g. schema_enforcement_failed: asking again can work
+    raise ApiError(f"Claude gave no usable answer ({problem})")

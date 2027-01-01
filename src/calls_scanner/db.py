@@ -2,7 +2,6 @@
 
 import json
 import sqlite3
-from array import array
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -47,8 +46,6 @@ CREATE TABLE IF NOT EXISTS calls (
   eligibility TEXT,
   documents TEXT,                              -- JSON [{title, url}]
   keywords TEXT,
-  embedding BLOB,
-  similarity REAL,
   relevance_score INTEGER,
   relevance_reason TEXT,
   relevance_version INTEGER,
@@ -79,7 +76,7 @@ CREATE TABLE IF NOT EXISTS call_sources (
   url TEXT NOT NULL,
   canonical_url TEXT NOT NULL UNIQUE,
   first_seen_at TEXT NOT NULL,
-  match_reason TEXT                            -- primary | url | title | semantic
+  match_reason TEXT                            -- primary | url | title | AI
 );
 CREATE INDEX IF NOT EXISTS ix_cs_call ON call_sources(call_id);
 CREATE INDEX IF NOT EXISTS ix_cs_source ON call_sources(source_id);
@@ -136,7 +133,6 @@ CREATE TABLE IF NOT EXISTS preferences (
   description TEXT NOT NULL DEFAULT '',
   min_relevance INTEGER NOT NULL DEFAULT 50,
   version INTEGER NOT NULL DEFAULT 0,
-  embedding BLOB,
   updated_at TEXT
 );
 
@@ -228,7 +224,6 @@ CREATE TABLE IF NOT EXISTS project_ideas (
   team TEXT,                                   -- JSON [{scientist_id, name, role}]
   publication_ids TEXT,                        -- JSON list of supporting publications
   gaps TEXT,                                   -- missing expertise / partners / eligibility notes
-  match_score REAL,                            -- semantic match between call and publications
   created_at TEXT NOT NULL,
   updated_at TEXT,
   seen INTEGER NOT NULL DEFAULT 0,
@@ -239,7 +234,6 @@ CREATE TABLE IF NOT EXISTS project_ideas (
 -- Calls already screened for ideas (so the same weak matches are not re-assessed every run).
 CREATE TABLE IF NOT EXISTS idea_screens (
   call_id INTEGER PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
-  match_score REAL,
   screen_score INTEGER,
   screen_reason TEXT,
   screened_at TEXT NOT NULL
@@ -307,6 +301,7 @@ DEFAULT_SCIENTISTS = [
 
 # Columns added after the first release (CREATE TABLE IF NOT EXISTS does not add them to existing databases).
 MIGRATIONS = [
+    ("calls", "shortlist_version", "INTEGER"),  # interests version for which the first selection passed this call over
     ("preferences", "publication_interval_hours", "INTEGER NOT NULL DEFAULT 120"),  # one scan frequency for all scientists
     ("calls", "description_html", "TEXT"),  # the source's own formatting, only for display (richtext.py)
     ("calls", "eligibility_html", "TEXT"),
@@ -323,7 +318,6 @@ MIGRATIONS = [
     ("publications", "field", "TEXT"),       # broad research field (AI-assigned, fixed list)
     ("publications", "topics", "TEXT"),      # JSON list of 2-3 specific topic tags
     ("publications", "tagged_at", "TEXT"),
-    ("publications", "embedding", "BLOB"),
     ("project_ideas", "score_call", "INTEGER"),     # reviewer: fit with the call's scope 0-100
     ("project_ideas", "score_team", "INTEGER"),     # reviewer: evidence of the team's expertise 0-100
     ("project_ideas", "score_ready", "INTEGER"),    # reviewer: readiness - 100 = no gaps to close
@@ -394,6 +388,10 @@ def init_db() -> None:
         for table, column, decl in MIGRATIONS:
             if column not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+                if column == "shortlist_version" and "similarity" in {r["name"] for r in conn.execute("PRAGMA table_info(calls)")}:
+                    # Calls compared with the interests by the earlier matching need no second look.
+                    conn.execute("""UPDATE calls SET shortlist_version = (SELECT version FROM preferences WHERE id = 1)
+                                    WHERE similarity IS NOT NULL AND relevance_score IS NULL""")
         if conn.execute("SELECT COUNT(*) FROM partners").fetchone()[0] == 0:
             for name, short, ptype, country, url, org in DEFAULT_PARTNERS:
                 conn.execute(
@@ -411,24 +409,6 @@ def init_db() -> None:
                         "INSERT INTO scientist_profiles (scientist_id, url, kind, created_at) VALUES (?,?,?,?)",
                         (sid, url, profile_kind(url), now()),
                     )
-
-
-# --- embeddings are stored as float32 blobs (vectors are L2-normalised) ---
-
-def vec_to_blob(vec) -> bytes:
-    return array("f", vec).tobytes()
-
-
-def blob_to_vec(blob) -> list[float] | None:
-    if not blob:
-        return None
-    a = array("f")
-    a.frombytes(blob)
-    return a.tolist()
-
-
-def dot(a, b) -> float:
-    return sum(x * y for x, y in zip(a, b))
 
 
 def dumps(obj) -> str:

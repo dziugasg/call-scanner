@@ -1,13 +1,11 @@
-"""Semantic relevance: preference profile, embeddings, similarity pre-filter and LLM scoring."""
+"""Relevance: interests profile, first selection by title, scoring and de-duplication (all judged by Claude)."""
 
 import logging
 from datetime import date
 
-import numpy as np
-
 from . import ai, store
-from .clients import gemini_embed
-from .db import blob_to_vec, dot, now, today, vec_to_blob
+from .clients import ApiError
+from .db import now, today
 
 log = logging.getLogger(__name__)
 SCORE_BATCH = 20
@@ -42,62 +40,31 @@ def save_prefs(conn, keywords: str, research_areas: str, description: str, min_r
     )
     conn.execute(
         """UPDATE preferences SET keywords = ?, research_areas = ?, description = ?, min_relevance = ?,
-           updated_at = ?, version = version + ?, embedding = CASE WHEN ? THEN NULL ELSE embedding END WHERE id = 1""",
-        (keywords.strip(), research_areas.strip(), description.strip(), min_relevance, now(), int(changed), int(changed)),
+           updated_at = ?, version = version + ? WHERE id = 1""",
+        (keywords.strip(), research_areas.strip(), description.strip(), min_relevance, now(), int(changed)),
     )
     return changed
 
 
-def pref_vector(conn):
+def shortlist(conn, source_id: int, limit: int) -> list[int]:
+    """For a source with hundreds of calls: pick by title those worth scoring, among the calls not looked at since the
+    interests last changed. Every call looked at is remembered, so each scan only asks about the new ones."""
     prefs = get_prefs(conn)
-    if not has_profile(prefs):
-        return None
-    vec = blob_to_vec(prefs["embedding"])
-    if vec is None:
-        vec = gemini_embed([profile_text(prefs)], task_type="RETRIEVAL_QUERY")[0]
-        conn.execute("UPDATE preferences SET embedding = ? WHERE id = 1", (vec_to_blob(vec),))
-        conn.commit()
-    return vec
-
-
-def call_embed_text(row) -> str:
-    parts = [row["title"], row["programme"] or "", row["summary"] or "", (row["description"] or "")[:1500],
-             row["keywords"] or ""]
-    return "\n".join(p for p in parts if p)
-
-
-def embed_missing(conn, source_id: int | None = None) -> int:
-    sql = "SELECT * FROM calls WHERE embedding IS NULL"
-    args = ()
-    if source_id is not None:
-        sql += " AND source_id = ?"
-        args = (source_id,)
-    conn.commit()  # no write lock while waiting for Gemini
-    rows = conn.execute(sql, args).fetchall()
+    rows = conn.execute(
+        """SELECT * FROM calls WHERE source_id = ? AND dismissed = 0 AND removed_from_source = 0
+           AND (deadline IS NULL OR deadline >= ?) AND COALESCE(status, '') != 'closed'
+           AND COALESCE(relevance_version, -1) != ? AND COALESCE(shortlist_version, -1) != ? ORDER BY id""",
+        (source_id, today(), prefs["version"], prefs["version"])).fetchall()
     if not rows:
-        return 0
-    vecs = gemini_embed([call_embed_text(r) for r in rows], task_type="RETRIEVAL_DOCUMENT")
-    for r, v in zip(rows, vecs):
-        conn.execute("UPDATE calls SET embedding = ? WHERE id = ?", (vec_to_blob(v), r["id"]))
+        return []
+    conn.commit()  # no write lock while waiting for Claude
+    picked = ai.pick_calls(profile_text(prefs), rows, limit)
+    conn.executemany("UPDATE calls SET shortlist_version = ? WHERE id = ?", [(prefs["version"], r["id"]) for r in rows])
+    conn.executemany("UPDATE calls SET shortlist_version = NULL WHERE id = ?", [(i,) for i in picked])  # until scored
     conn.commit()
-    return len(rows)
+    return picked
 
 
-def update_similarity(conn, source_id: int | None = None) -> None:
-    pv = pref_vector(conn)
-    if pv is None:
-        return
-    sql = "SELECT id, embedding FROM calls WHERE embedding IS NOT NULL"
-    args = ()
-    if source_id is not None:
-        sql += " AND source_id = ?"
-        args = (source_id,)
-    for r in conn.execute(sql, args).fetchall():
-        conn.execute("UPDATE calls SET similarity = ? WHERE id = ?", (round(dot(pv, blob_to_vec(r["embedding"])), 4), r["id"]))
-    conn.commit()
-
-
-DUP_SIMILARITY = 0.80  # embedding similarity from which two calls of different websites are compared
 DUP_NEIGHBOURS = 3
 
 
@@ -114,19 +81,14 @@ def duplicate_pairs(conn, call_ids: list[int]) -> tuple[list[tuple], list[tuple]
              for i, c in calls.items()}
     active = {i for i, c in calls.items()
               if store.effective_status(c["status"], c["deadline"], c["opening_date"]) != "closed"}
-    vec_ids = [i for i in active if calls[i]["embedding"]]
-    matrix = np.stack([np.frombuffer(calls[i]["embedding"], dtype=np.float32) for i in vec_ids]) if vec_ids else None
+    alike = _alike(conn, [calls[i] for i in call_ids if i in active], [calls[i] for i in active], listed)
 
     certain, unsure, done = [], [], set()
     for cid in call_ids:
         if cid not in calls:
             continue
         a = calls[cid]
-        near = set()
-        if matrix is not None and cid in active and a["embedding"]:
-            sims = matrix @ np.frombuffer(a["embedding"], dtype=np.float32)
-            ranked = [vec_ids[k] for k in np.argsort(-sims) if sims[k] >= DUP_SIMILARITY]
-            near = set([i for i in ranked if not listed.get(i, set()) & listed.get(cid, set())][:DUP_NEIGHBOURS])
+        near = alike.get(cid, set())
         for oid, b in calls.items():
             pair = (min(cid, oid), max(cid, oid))
             if oid == cid or pair in done:
@@ -150,6 +112,27 @@ def duplicate_pairs(conn, call_ids: list[int]) -> tuple[list[tuple], list[tuple]
     return certain, unsure
 
 
+def _alike(conn, new: list, active: list, listed: dict) -> dict[int, set[int]]:
+    """Calls of other websites that may be the same under another title or language, judging by titles."""
+    groups: dict[frozenset, list] = {}
+    for c in new:
+        groups.setdefault(frozenset(listed.get(c["id"], ())), []).append(c)
+    out: dict[int, set[int]] = {}
+    conn.commit()  # no write lock while waiting for Claude
+    for websites, calls in groups.items():
+        others = [c for c in active if not listed.get(c["id"], set()) & websites]
+        ids, other_ids = {c["id"] for c in calls}, {c["id"] for c in others}
+        try:
+            pairs = ai.possible_duplicates(calls, others)
+        except ApiError as e:
+            log.warning("Looking for similar calls failed: %s", e)
+            continue
+        for a, b in pairs:
+            if a in ids and b in other_ids and len(out.setdefault(a, set())) < DUP_NEIGHBOURS:
+                out[a].add(b)
+    return out
+
+
 def _same_deadline(a, b) -> bool:
     if not a["deadline"] or not b["deadline"]:
         return False
@@ -169,7 +152,7 @@ def merge_duplicates(conn, call_ids: list[int]) -> int:
     """Merge calls that several websites list under different titles or languages.
 
     The same official call number is proof enough. Pairs that link to each other, share a deadline or read alike
-    are confirmed by Gemini (similarity alone cannot tell two calls of one programme apart).
+    are confirmed by Claude in a second, detailed look (titles alone cannot tell two calls of one programme apart).
     """
     certain, unsure = duplicate_pairs(conn, call_ids)
     if unsure:
@@ -241,15 +224,14 @@ def score_calls(conn, call_ids: list[int]) -> int:
     return scored
 
 
-def stale_ids(conn, source_id: int, limit: int | None = None, by_similarity: bool = False) -> list[int]:
+def stale_ids(conn, source_id: int) -> list[int]:
     """Open/forthcoming, non-dismissed calls of a source whose score is missing or outdated."""
     prefs = get_prefs(conn)
-    order = "similarity DESC" if by_similarity else "id"
     rows = conn.execute(
-        f"""SELECT id, relevance_version FROM calls
+        """SELECT id, relevance_version FROM calls
             WHERE source_id = ? AND dismissed = 0 AND removed_from_source = 0
               AND (deadline IS NULL OR deadline >= ?) AND COALESCE(status, '') != 'closed'
-            ORDER BY {order} {'LIMIT ' + str(int(limit)) if limit else ''}""",
+            ORDER BY id""",
         (source_id, today()),
     ).fetchall()
     return [r["id"] for r in rows if r["relevance_version"] != prefs["version"]]

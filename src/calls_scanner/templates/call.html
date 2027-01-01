@@ -74,7 +74,7 @@
     {% if c.relevance_score is not none %}
       <div class="rel-row">{{ c.relevance_score|score_pill(None, True) }} <span>{{ c.relevance_reason }}</span></div>
     {% elif has_profile %}
-      <p class="muted">Not scored. {% if c.similarity is not none %}Semantic similarity to your interests: {{ '%.2f'|format(c.similarity) }} (outside the top matches sent for AI review).{% endif %}</p>
+      <p class="muted">Not scored. {% if c.shortlist_version is not none %}The AI passed it over when it picked calls that match your interests. Star the call to have it scored.{% endif %}</p>
     {% else %}
       <p class="muted"><a href="/settings">Add your interests</a> to get an AI relevance assessment.</p>
     {% endif %}

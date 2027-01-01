@@ -1,6 +1,6 @@
 """How to apply to a relevant call: who can apply, partners and consortium rules, duration, evaluation criteria.
 
-Only calls shown under "Relevant" (starred, or scored at or above the threshold) are read. Gemini gets the collected text
+Only calls shown under "Relevant" (starred, or scored at or above the threshold) are read. Claude gets the collected text
 plus the official documents the call links to, downloaded directly (no Firecrawl credits). Whatever the sources do not
 state stays empty: each answer must come with a quote, answers without one are dropped.
 """
@@ -17,9 +17,10 @@ from html import unescape
 from urllib.parse import urljoin, urlparse
 
 import httpx
+import pypdf
 
 from . import store
-from .clients import ApiError, gemini_json
+from .clients import ApiError, claude_json
 from .db import dumps, loads, now, today
 from .relevance import RELEVANT
 
@@ -28,6 +29,7 @@ VERSION = 1  # raise to re-read every relevant call after changing the prompt
 MAX_DOCS = 5
 MAX_BYTES = 12_000_000
 TEXT_LIMIT = 90_000
+PDF_TEXT_LIMIT = 300_000
 UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36"}
 
 # Titles / addresses of documents that hold the rules, and of forms and templates that do not.
@@ -72,22 +74,22 @@ Fields
 {sources}
 """
 
-_S = {"type": "STRING"}
-_L = {"type": "ARRAY", "items": _S}
+_S = {"type": "string"}
+_L = {"type": "array", "items": _S}
 SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "who_can_apply": _L,
-        "partners_required": {"type": "STRING", "enum": ["yes", "no", "unknown"]},
+        "partners_required": {"type": "string", "enum": ["yes", "no", "unknown"]},
         "consortium": _L,
         "duration": _S,
-        "criteria": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
-            "name": _S, "detail": _S, "valid_for_lithuanian_applicants": {"type": "BOOLEAN"}},
+        "criteria": {"type": "array", "items": {"type": "object", "properties": {
+            "name": _S, "detail": _S, "valid_for_lithuanian_applicants": {"type": "boolean"}},
             "required": ["name", "valid_for_lithuanian_applicants"]}},
         "criteria_note": _S,
-        "quotes": {"type": "OBJECT", "properties": {k: _S for k in ("who_can_apply", "partners", "duration", "criteria")},
+        "quotes": {"type": "object", "properties": {k: _S for k in ("who_can_apply", "partners", "duration", "criteria")},
                    "required": ["who_can_apply", "partners", "duration", "criteria"]},
-        "sources": {"type": "ARRAY", "items": {"type": "INTEGER"}},
+        "sources": {"type": "array", "items": {"type": "integer"}},
     },
     "required": ["who_can_apply", "partners_required", "consortium", "duration", "criteria", "criteria_note", "quotes", "sources"],
 }
@@ -239,18 +241,34 @@ def gather(call: dict, pages: list[str]) -> tuple[list[dict], bool]:
 
 # ------------------------------------------------------------- AI reading
 
+def pdf_text(data: bytes) -> str | None:
+    """Text of a PDF (several times cheaper to read than its pages); None if it holds little or no text."""
+    try:
+        pages = [p.extract_text() or "" for p in pypdf.PdfReader(io.BytesIO(data)).pages]
+    except Exception as e:  # noqa: BLE001 - damaged or protected files raise all kinds of errors
+        log.info("PDF text not readable: %s", e)
+        return None
+    text = "\n".join(pages)
+    if len(text) < 200 * max(1, len(pages)):
+        return None
+    if len(text) > PDF_TEXT_LIMIT:
+        log.info("PDF shortened from %s to %s characters", len(text), PDF_TEXT_LIMIT)
+    return text[:PDF_TEXT_LIMIT]
+
+
 def read(call: dict, sources: list[dict]) -> dict:
     extra = loads(call["extra"], {}) or {}
     head = [f"CALL: {call['title']}", f"Programme: {call['programme'] or '-'}",
             f"Topic code: {extra.get('identifier') or call['external_id'] or '-'}", f"Action type: {extra.get('action_type') or '-'}"]
     files, parts = [], ["\n".join(head)]
     for n, s in enumerate(sources, 1):
-        if "pdf" in s:
+        text = pdf_text(s["pdf"]) if "pdf" in s else s["text"]
+        if text is None:  # a scan: Claude has to look at the pages themselves
             files.append(s["pdf"])
             parts.append(f"=== SOURCE {n}: {s['title']} (attached PDF no. {len(files)}) ===")
         else:
-            parts.append(f"=== SOURCE {n}: {s['title']} ===\n{s['text']}")
-    result = gemini_json(PROMPT.replace("{sources}", "\n\n".join(parts)), SCHEMA, pdfs=files)
+            parts.append(f"=== SOURCE {n}: {s['title']} ===\n{text}")
+    result = claude_json(PROMPT.replace("{sources}", "\n\n".join(parts)), SCHEMA, pdfs=files)
     return clean(result, sources)
 
 
@@ -302,7 +320,7 @@ def wanted(conn, call_id: int) -> bool:
 
 def update(conn, source_id: int | None = None, call_id: int | None = None, force: bool = False) -> int:
     """Read relevant calls that were not read yet or whose collected text changed. Returns how many were updated."""
-    conn.commit()  # no write lock while downloading and waiting for Gemini
+    conn.commit()  # no write lock while downloading and waiting for Claude
     where, args = "", []
     for column, value in (("source_id", source_id), ("id", call_id)):
         if value is not None:

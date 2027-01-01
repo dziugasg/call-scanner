@@ -1,7 +1,7 @@
 """Key funding terms of each call, shown as columns in the calls list.
 
 Budget per project, funding rate for a Lithuanian SME, and whether a research or higher-education institution
-(MSI, "mokslo ir studijų institucija") must take part. Gemini reads them from the text already collected; EU calls
+(MSI, "mokslo ir studijų institucija") must take part. Claude reads them from the text already collected; EU calls
 also get the standard rate of their action type, because topic pages only refer to the programme's general rules.
 """
 
@@ -10,7 +10,7 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 
 from . import store
-from .clients import ApiError, gemini_json
+from .clients import ApiError, claude_json
 from .db import dumps, loads, today
 
 log = logging.getLogger(__name__)
@@ -65,20 +65,20 @@ Notes: one short English sentence each (max 160 characters) with the rule behind
 {items}
 """
 
-_S = {"type": "STRING"}
-_N = {"type": "NUMBER", "nullable": True}
+_S = {"type": "string"}
+_N = {"type": ["number", "null"]}
 SCHEMA = {
-    "type": "OBJECT",
-    "properties": {"items": {"type": "ARRAY", "items": {
-        "type": "OBJECT",
+    "type": "object",
+    "properties": {"items": {"type": "array", "items": {
+        "type": "object",
         "properties": {
-            "id": {"type": "INTEGER"},
+            "id": {"type": "integer"},
             "project_min_eur": _N, "project_max_eur": _N,
-            "project_basis": {"type": "STRING", "enum": ["project", "lithuanian_part", "participant"]},
+            "project_basis": {"type": "string", "enum": ["project", "lithuanian_part", "participant"]},
             "project_note": _S,
-            "sme_status": {"type": "STRING", "enum": ["rate", "not_eligible", "unknown"]},
+            "sme_status": {"type": "string", "enum": ["rate", "not_eligible", "unknown"]},
             "sme_rate_min": _N, "sme_rate_max": _N, "sme_note": _S,
-            "msi_required": {"type": "STRING", "enum": ["yes", "or_similar", "no", "unknown"]}, "msi_note": _S,
+            "msi_required": {"type": "string", "enum": ["yes", "or_similar", "no", "unknown"]}, "msi_note": _S,
         },
         "required": ["id", "project_basis", "sme_status", "msi_required", "project_note", "sme_note", "msi_note"],
     }}},
@@ -121,7 +121,7 @@ def update(conn, source_id: int | None = None) -> int:
     def read(batch):
         try:
             items = "\n\n".join(f"=== id={i} ===\n{text}" for i, text, _, _ in batch)
-            return {r.get("id"): r for r in gemini_json(PROMPT.format(items=items), SCHEMA).get("items", [])}
+            return {r.get("id"): r for r in claude_json(PROMPT.format(items=items), SCHEMA).get("items", [])}
         except (ApiError, ValueError) as e:
             log.warning("Reading funding terms failed: %s", e)
             return {}

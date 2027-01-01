@@ -2,20 +2,20 @@
 
 from datetime import date
 
-from .clients import gemini_json
+from .clients import claude_json
 
-S = lambda desc=None, nullable=False, **kw: {"type": "STRING", **({"description": desc} if desc else {}), **({"nullable": True} if nullable else {}), **kw}  # noqa: E731
-N = lambda desc=None: {"type": "NUMBER", "nullable": True, **({"description": desc} if desc else {})}  # noqa: E731
+S = lambda desc=None, nullable=False, **kw: {"type": ["string", "null"] if nullable else "string", **({"description": desc} if desc else {}), **kw}  # noqa: E731
+N = lambda desc=None: {"type": ["number", "null"], **({"description": desc} if desc else {})}  # noqa: E731
 
 STATUS = S("open | forthcoming | closed | unknown", enum=["open", "forthcoming", "closed", "unknown"])
 
 LISTING_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "items": {
-            "type": "ARRAY",
+            "type": "array",
             "items": {
-                "type": "OBJECT",
+                "type": "object",
                 "properties": {
                     "title": S("Call title exactly as shown, original language"),
                     "url": S("Absolute URL of this call's own page, copied from LINKS"),
@@ -23,7 +23,7 @@ LISTING_SCHEMA = {
                     "opening_date": S("YYYY-MM-DD", nullable=True),
                     "deadline": S("Submission deadline, YYYY-MM-DD", nullable=True),
                     "deadline_note": S("Time, timezone, 'continuous', multiple stages etc.", nullable=True),
-                    "deadline_is_estimate": {"type": "BOOLEAN"},
+                    "deadline_is_estimate": {"type": "boolean"},
                     "status": STATUS,
                     "budget_text": S("Budget as written on the page", nullable=True),
                     "budget_eur": N("Total budget in EUR as a number"),
@@ -61,7 +61,7 @@ LINKS:
 """
 
 DETAIL_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "title": S("Call title, original language"),
         "programme": S("Programme / scheme / partnership", nullable=True),
@@ -76,14 +76,14 @@ DETAIL_SCHEMA = {
         "funding_per_project": S("Funding per project / rate, as written", nullable=True),
         "eligibility": S("Who can apply and key conditions, concise, original language", nullable=True),
         "documents": {
-            "type": "ARRAY",
-            "items": {"type": "OBJECT", "properties": {"title": S(), "url": S()}, "required": ["title", "url"]},
+            "type": "array",
+            "items": {"type": "object", "properties": {"title": S(), "url": S()}, "required": ["title", "url"]},
         },
         "material_changes": {
-            "type": "ARRAY",
+            "type": "array",
             "description": "Only when PREVIOUS is given: substantive differences vs PREVIOUS",
             "items": {
-                "type": "OBJECT",
+                "type": "object",
                 "properties": {"field": S(), "old": S(nullable=True), "new": S(nullable=True)},
                 "required": ["field"],
             },
@@ -121,15 +121,15 @@ Change tracking:
 """
 
 RELEVANCE_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "scores": {
-            "type": "ARRAY",
+            "type": "array",
             "items": {
-                "type": "OBJECT",
+                "type": "object",
                 "properties": {
-                    "id": {"type": "INTEGER"},
-                    "score": {"type": "INTEGER", "description": "0-100"},
+                    "id": {"type": "integer"},
+                    "score": {"type": "integer", "description": "0-100"},
                     "reason": S("One concise sentence in English"),
                 },
                 "required": ["id", "score", "reason"],
@@ -170,7 +170,7 @@ def extract_listing(markdown: str, links: list[str], url: str) -> dict:
     prompt = LISTING_PROMPT.format(
         today=date.today().isoformat(), url=url, markdown=markdown[:180_000], links=_links(links)
     )
-    return gemini_json(prompt, LISTING_SCHEMA)
+    return claude_json(prompt, LISTING_SCHEMA)
 
 
 def extract_detail(markdown: str, links: list[str], url: str, previous: dict | None = None) -> dict:
@@ -184,7 +184,7 @@ def extract_detail(markdown: str, links: list[str], url: str, previous: dict | N
         links=_links(links, 250),
         previous_block=previous_block,
     )
-    return gemini_json(prompt, DETAIL_SCHEMA)
+    return claude_json(prompt, DETAIL_SCHEMA)
 
 
 def score_relevance(profile: str, calls: list[dict]) -> dict[int, tuple[int, str]]:
@@ -197,7 +197,7 @@ def score_relevance(profile: str, calls: list[dict]) -> dict[int, tuple[int, str
             f"{(c.get('text') or '').strip()[:1500]}"
         )
     prompt = RELEVANCE_PROMPT.format(profile=profile, calls="\n\n".join(blocks))
-    result = gemini_json(prompt, RELEVANCE_SCHEMA)
+    result = claude_json(prompt, RELEVANCE_SCHEMA)
     out = {}
     for s in result.get("scores", []):
         try:
@@ -208,13 +208,13 @@ def score_relevance(profile: str, calls: list[dict]) -> dict[int, tuple[int, str
 
 
 DUPLICATE_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "results": {
-            "type": "ARRAY",
+            "type": "array",
             "items": {
-                "type": "OBJECT",
-                "properties": {"pair": {"type": "INTEGER"}, "same_call": {"type": "BOOLEAN"}},
+                "type": "object",
+                "properties": {"pair": {"type": "integer"}, "same_call": {"type": "boolean"}},
                 "required": ["pair", "same_call"],
             },
         }
@@ -257,9 +257,82 @@ def same_call_pairs(pairs: list[tuple[dict, dict]]) -> list[bool]:
     for start in range(0, len(pairs), 25):
         chunk = pairs[start : start + 25]
         text = "\n\n".join(f"[pair={start + i}]\nA: {fmt(a)}\nB: {fmt(b)}{facts(a, b)}" for i, (a, b) in enumerate(chunk))
-        result = gemini_json(DUPLICATE_PROMPT.format(pairs=text), DUPLICATE_SCHEMA)
+        result = claude_json(DUPLICATE_PROMPT.format(pairs=text), DUPLICATE_SCHEMA)
         for r in result.get("results", []):
             idx = r.get("pair")
             if isinstance(idx, int) and 0 <= idx < len(pairs):
                 verdicts[idx] = bool(r.get("same_call"))
     return verdicts
+
+
+PICK_SCHEMA = {
+    "type": "object",
+    "properties": {"ids": {"type": "array", "items": {"type": "integer"}, "description": "Best match first"}},
+    "required": ["ids"],
+}
+
+PICK_PROMPT = """Below is an applicant and a list of funding calls, one per line. Pick the calls worth a closer look for this
+applicant: those whose topic could match their research, technology or business, even if the title uses other words or
+another language. This is only a first selection from short descriptions, and a detailed review follows, so include a call
+when it plausibly fits, and leave out calls on unrelated subjects. Return at most {limit} ids, best match first; fewer, or
+none, if fewer fit.
+
+APPLICANT
+{who}
+
+CALLS (id | title | programme | keywords or summary)
+{calls}
+"""
+
+
+def pick_calls(who: str, calls: list, limit: int) -> list[int]:
+    """First selection among many calls from their titles. Returns ids, best match first."""
+    if not calls:
+        return []
+    def line(c):
+        about = " ".join((c["keywords"] or c["summary"] or "").split())[:160]
+        return f"{c['id']} | {c['title'][:220]} | {(c['programme'] or '-')[:80]} | {about or '-'}"
+
+    result = claude_json(PICK_PROMPT.format(who=who, limit=limit, calls="\n".join(map(line, calls))), PICK_SCHEMA)
+    known = {c["id"] for c in calls}
+    return [i for i in dict.fromkeys(result.get("ids", [])) if i in known][:limit]
+
+
+CANDIDATE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "pairs": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"new": {"type": "integer"}, "other": {"type": "integer"}},
+                "required": ["new", "other"],
+            },
+        }
+    },
+    "required": ["pairs"],
+}
+
+CANDIDATE_PROMPT = """Different websites sometimes publish the same funding call, often under another title or in another language
+(Lithuanian and English). For each call under NEW, name the calls under OTHERS that could be the same call, at most 3 for
+each. Pairs are checked in detail afterwards, so include real possibilities, but not calls that only share a broad subject or
+a programme. Most calls have no match; return an empty list if there is none.
+
+NEW (id | title | programme | deadline)
+{new}
+
+OTHERS (id | title | programme | deadline)
+{others}
+"""
+
+
+def possible_duplicates(new: list, others: list) -> set[tuple[int, int]]:
+    """Pairs (new id, other id) that may describe the same call, judging by titles."""
+    if not new or not others:
+        return set()
+    def line(c):
+        return f"{c['id']} | {c['title'][:220]} | {(c['programme'] or '-')[:80]} | {c['deadline'] or '-'}"
+
+    result = claude_json(CANDIDATE_PROMPT.format(new="\n".join(map(line, new)), others="\n".join(map(line, others))),
+                         CANDIDATE_SCHEMA, effort="low")
+    return {(p["new"], p["other"]) for p in result.get("pairs", [])}

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 from . import application, config, relevance, store, terms
-from .clients import wait_online
+from .clients import ApiError, wait_online
 from .db import connect, now, today
 from .sources import eu_portal, web
 
@@ -105,21 +105,23 @@ def _change_count(conn, source_id: int) -> int:
 
 
 def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
-    """Embeddings, de-duplication, relevance scoring, detail-page enrichment and notifications."""
-    relevance.embed_missing(conn, source["id"])
+    """De-duplication, relevance scoring, detail-page enrichment and notifications."""
     if stats.new_ids:
         stats.merged = relevance.merge_duplicates(conn, stats.new_ids)
     prefs = relevance.get_prefs(conn)
     profile = relevance.has_profile(prefs)
-    if profile:
-        relevance.update_similarity(conn, source["id"])
 
     if source["kind"] == "eu_portal":
-        candidates = relevance.stale_ids(conn, source["id"], limit=config.EU_LLM_CANDIDATES, by_similarity=True) if profile else []
-        if profile:  # calls the user saved are always scored, however low their similarity
+        candidates = []
+        if profile:
+            try:
+                candidates = relevance.shortlist(conn, source["id"], config.EU_LLM_CANDIDATES)
+            except ApiError as e:  # the calls stay unread and are picked from at the next scan
+                log.warning("Selecting calls of %s failed: %s", source["name"], e)
+            # Calls the user saved are always scored, even if the first selection passed them over.
             saved = {r["id"] for r in conn.execute("SELECT id FROM calls WHERE source_id = ? AND saved = 1", (source["id"],))}
             candidates += [i for i in relevance.stale_ids(conn, source["id"]) if i in saved and i not in candidates]
-        # Fetch full topic details (free) for the best semantic matches and all saved/relevant calls, then score.
+        # Fetch full topic details (free) for the selected and all saved/relevant calls, then score.
         rows = conn.execute(
             f"""SELECT * FROM calls WHERE source_id = ? AND removed_from_source = 0 AND dismissed = 0 AND (
                   id IN ({','.join('?' * len(candidates)) or 'NULL'}) OR saved = 1 OR relevance_score >= ?)""",
@@ -127,13 +129,11 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
         ).fetchall()
         stats.details = eu_portal.refresh_details(conn, rows)
         stats.scored = relevance.score_calls(conn, candidates)
-        if profile:
-            top = set(relevance_top_ids(conn, source["id"], config.EU_LLM_CANDIDATES))
+        if profile:  # scores for earlier interests no longer count once the selection has passed the call over
             conn.execute(
-                f"""UPDATE calls SET relevance_score = NULL, relevance_reason = NULL
-                    WHERE source_id = ? AND saved = 0 AND relevance_version != ?
-                    AND id NOT IN ({','.join('?' * len(top)) or 'NULL'})""",
-                (source["id"], prefs["version"], *top),
+                """UPDATE calls SET relevance_score = NULL, relevance_reason = NULL
+                   WHERE source_id = ? AND saved = 0 AND relevance_version != ? AND shortlist_version = ?""",
+                (source["id"], prefs["version"], prefs["version"]),
             )
             conn.commit()
     else:
@@ -154,13 +154,7 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
             stats.merged += relevance.merge_duplicates(conn, rescore)
             rescore = [i for i in rescore if conn.execute("SELECT 1 FROM calls WHERE id = ?", (i,)).fetchone()]
         if rescore and profile:
-            # Re-embed and re-score with the richer description from the call's own page.
-            conn.execute(
-                f"UPDATE calls SET embedding = NULL WHERE id IN ({','.join('?' * len(rescore))})", rescore
-            )
-            conn.commit()
-            relevance.embed_missing(conn, source["id"])
-            relevance.update_similarity(conn, source["id"])
+            # Score again with the richer description from the call's own page.
             relevance.score_calls(conn, rescore)
 
     if source["kind"] == "eu_portal":
@@ -184,18 +178,8 @@ def enrich(conn, source, stats: Stats, notify_new: bool = True) -> None:
     conn.commit()
 
 
-def relevance_top_ids(conn, source_id: int, k: int) -> list[int]:
-    rows = conn.execute(
-        """SELECT id FROM calls WHERE source_id = ? AND dismissed = 0 AND removed_from_source = 0
-           AND (deadline IS NULL OR deadline >= ?) AND COALESCE(status,'') != 'closed'
-           ORDER BY similarity DESC LIMIT ?""",
-        (source_id, today(), k),
-    ).fetchall()
-    return [r["id"] for r in rows]
-
-
 def reassess_all() -> None:
-    """Preferences changed: recompute similarity and LLM scores everywhere, then enrich newly relevant calls."""
+    """Preferences changed: select and score again everywhere, then enrich newly relevant calls."""
     conn = connect()
     try:
         for source in conn.execute("SELECT * FROM sources ORDER BY id").fetchall():
@@ -220,10 +204,6 @@ def refresh_call(call_id: int) -> None:
             first, _ = web.fetch_detail(conn, call, Stats())
             if first and relevance.merge_duplicates(conn, [call_id]):
                 call_id = relevance.current_id(conn, call_id)
-            if first and relevance.has_profile(relevance.get_prefs(conn)):
-                conn.execute("UPDATE calls SET embedding = NULL WHERE id = ?", (call_id,))
-                relevance.embed_missing(conn, source["id"])
-                relevance.update_similarity(conn, source["id"])
         relevance.score_calls(conn, [call_id])
         terms.update(conn, source["id"])
         application.update(conn, call_id=call_id, force=True)
@@ -391,7 +371,7 @@ def _scheduler() -> None:
                 enqueue("scan", sid, trigger="schedule")
             for sid in due_sources("scientists"):
                 enqueue("scan_scientist", sid, trigger="schedule")
-            if ideas_due():
+            if config.anthropic_api_key() and ideas_due():
                 enqueue("ideas", None, trigger="schedule")
         except Exception:  # noqa: BLE001
             log.exception("Scheduler tick failed")

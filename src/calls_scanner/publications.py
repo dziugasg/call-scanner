@@ -5,7 +5,7 @@ Each profile link is fetched with the cheapest method that works:
   openalex      OpenAlex API (free) - also used for ORCID links
   scholar       Google Scholar profile page fetched directly (free); Firecrawl only if Scholar blocks us
   researchgate  Firecrawl (1 credit) - ResearchGate blocks direct requests
-  web           any other publication list page: Firecrawl + Gemini extraction
+  web           any other publication list page: Firecrawl + Claude extraction
 
 Publications are de-duplicated across profiles and scientists by DOI or normalised title, and the free OpenAlex API
 fills in DOI, abstract, exact date and citations for entries found on Scholar / ResearchGate.
@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 
 from . import db
-from .clients import ApiError, firecrawl_scrape, gemini_json
+from .clients import ApiError, claude_json, firecrawl_scrape, require_claude
 from .store import notify
 from .store import title_key as _title_key
 
@@ -42,7 +42,7 @@ KIND_LABELS = {
     "orcid": ("ORCID", "OpenAlex API by ORCID · free"),
     "scholar": ("Scholar", "Google Scholar · free (Firecrawl only if blocked)"),
     "researchgate": ("RG", "ResearchGate · Firecrawl, 1 credit per scan"),
-    "web": ("Web", "Web page · Firecrawl + Gemini, 1 credit per scan"),
+    "web": ("Web", "Web page · Firecrawl + Claude, 1 credit per scan"),
 }
 
 
@@ -353,23 +353,23 @@ def _parse_researchgate(md: str) -> list[dict]:
     return items
 
 
-# ------------------------------------------------------- generic web (Gemini)
+# ------------------------------------------------------- generic web (Claude)
 
 PUBLIST_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "publications": {
-            "type": "ARRAY",
+            "type": "array",
             "items": {
-                "type": "OBJECT",
+                "type": "object",
                 "properties": {
-                    "title": {"type": "STRING"},
-                    "url": {"type": "STRING", "nullable": True},
-                    "date": {"type": "STRING", "nullable": True, "description": "YYYY-MM-DD, YYYY-MM or YYYY"},
-                    "venue": {"type": "STRING", "nullable": True},
-                    "authors": {"type": "STRING", "nullable": True},
-                    "doi": {"type": "STRING", "nullable": True},
-                    "type": {"type": "STRING", "nullable": True},
+                    "title": {"type": "string"},
+                    "url": {"type": ["string", "null"]},
+                    "date": {"type": ["string", "null"], "description": "YYYY-MM-DD, YYYY-MM or YYYY"},
+                    "venue": {"type": ["string", "null"]},
+                    "authors": {"type": ["string", "null"]},
+                    "doi": {"type": ["string", "null"]},
+                    "type": {"type": ["string", "null"]},
                 },
                 "required": ["title"],
             },
@@ -390,6 +390,8 @@ PAGE URL: {url}
 
 def fetch_web(url: str) -> tuple[list[dict], int]:
     url = normalize_profile_url(url)
+    if profile_kind(url) != "researchgate":
+        require_claude()
     data = firecrawl_scrape(url, formats=("markdown",))
     md = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", data.get("markdown") or "")
     credits = int((data.get("metadata") or {}).get("creditsUsed") or 1)
@@ -397,8 +399,8 @@ def fetch_web(url: str) -> tuple[list[dict], int]:
         items = _parse_researchgate(data.get("markdown") or "")
         if items:
             return items, credits
-        log.warning("ResearchGate layout not recognised - falling back to Gemini extraction")
-    result = gemini_json(PUBLIST_PROMPT.format(url=url, markdown=md[:120000]), PUBLIST_SCHEMA)
+        log.warning("ResearchGate layout not recognised - falling back to Claude extraction")
+    result = claude_json(PUBLIST_PROMPT.format(url=url, markdown=md[:120000]), PUBLIST_SCHEMA)
     items = [{
         "title": _clean(p.get("title")),
         "url": p.get("url"),
@@ -588,16 +590,16 @@ FIELDS = [
 ]
 
 TAG_SCHEMA = {
-    "type": "OBJECT",
+    "type": "object",
     "properties": {
         "items": {
-            "type": "ARRAY",
+            "type": "array",
             "items": {
-                "type": "OBJECT",
+                "type": "object",
                 "properties": {
-                    "id": {"type": "INTEGER"},
-                    "field": {"type": "STRING", "enum": FIELDS},
-                    "topics": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "id": {"type": "integer"},
+                    "field": {"type": "string", "enum": FIELDS},
+                    "topics": {"type": "array", "items": {"type": "string"}},
                 },
                 "required": ["id", "field", "topics"],
             },
@@ -642,7 +644,7 @@ def tag_publications(conn, limit: int | None = None) -> int:
         text = "\n\n".join(
             f"[id={r['id']}] {r['title']}\nVenue: {r['venue'] or '-'}\n{(r['abstract'] or '')[:700]}" for r in batch)
         try:
-            result = gemini_json(TAG_PROMPT.format(existing=existing, items=text), TAG_SCHEMA)
+            result = claude_json(TAG_PROMPT.format(existing=existing, items=text), TAG_SCHEMA, effort="low")
         except ApiError as e:
             log.warning("Tagging failed: %s", e)
             break
@@ -802,7 +804,7 @@ def scan_scientist(scientist_id: int, trigger: str = "manual") -> dict:
         enrich_openalex(conn, todo)
         dedupe(conn)
         link_coauthors(conn)
-        conn.commit()  # tagging calls Gemini: release the write lock first
+        conn.commit()  # tagging waits for Claude: release the write lock first
         tag_publications(conn)
 
         # Some "new" entries turned out to be known papers above and were merged into them: those are not news.

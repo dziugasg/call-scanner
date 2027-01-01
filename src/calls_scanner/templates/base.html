@@ -39,6 +39,8 @@
 {% endif %}
 </div>
 <main class="{% block main_class %}{% endblock %}">
+  {% if no_ai_key %}<div class="banner"><span>The AI is off: no Claude API key is set. Add <code>ANTHROPIC_API_KEY=…</code> to the
+    <code>.env</code> file in the project folder. No restart is needed.</span></div>{% endif %}
   {% if flash %}<div class="flash">{{ flash }}</div>{% endif %}
   {% block content %}{% endblock %}
 </main>

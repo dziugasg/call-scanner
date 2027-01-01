@@ -161,7 +161,7 @@
       {% endif %}{% endfor %}
     </ul>
     <div class="idea-foot muted small">
-      Drafted {{ (i.updated_at or i.created_at)|ago }} · semantic match {{ '%.2f'|format(i.match_score or 0) }}
+      Drafted {{ (i.updated_at or i.created_at)|ago }}
       · <button class="link-btn" data-action="refresh">Regenerate idea</button>
       · <a href="/ideas/{{ i.id }}/pdf">Download PDF</a>
     </div>
